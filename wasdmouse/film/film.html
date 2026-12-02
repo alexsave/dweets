@@ -1,0 +1,2253 @@
+<!doctype html>
+<html>
+<head>
+<meta charset="utf-8">
+<title>WASD Mouse, golfed: how it works</title>
+<style>
+    html, body { margin: 0; background: #000; }
+    canvas { display: block; width: 100vw; height: 56.25vw; max-height: 100vh; max-width: 177.78vh; margin: auto; }
+</style>
+</head>
+<body>
+<canvas id="c"></canvas>
+<script>
+"use strict";
+// WASD Mouse (golfed, with collision) explainer movie. Every frame is a pure function of the frame number:
+// renderFrame(n) draws frame n. There is no randomness and no clock.
+
+const W = 1920, H = 1080, FPS = 30;
+const cv = document.getElementById("c");
+cv.width = W;
+cv.height = H;
+const g = cv.getContext("2d");
+const dc = document.createElement("canvas");
+const dx = dc.getContext("2d");
+
+const PACKED = "𩡯𬠨𭰽𪠽𨰮𭱩𩁴𪁼👴🱯𫡫𩑹𩁯𭱮👥🐾𥰨𡀽𥀫𚁥𛡷𪁩𨱨𯀵𝰩𚠵𜠷𚐦𙠨𦀭👓𚁄𚐯𞐬𦠫👃𚁄𚐯𞐩𞡘👚👔🐷𛁗👄🐾𚁘𛑒𚡓𚁄𚑼𦠫𤠪𠰨𡀩𚐥𞐾𜠻𪠻𤠽𥰨𥀫𪠯𭰩🱒𚰮𜐺𘑸𛡦𪑬𫁒𩑣𭀨𪠭𛐬𝐴𜀭𜑥𜰯𤠬𜠯𤠬𭰯𤠩𚑯𫡭𫱵𬱥𫑯𭡥👥🐾𥀽𩐮𮀯𞐰";
+const PRE = "eval(unescape(escape`";
+const POST = "`.replace(/u../g,'')))";
+const GLYPHS = [...PACKED];
+const UNPACKED = unescape(escape(PACKED).replace(/u../g, ""));
+
+const COL = {
+    bg: "#0e0f13", panel: "#181a21", panel2: "#20232c", text: "#ecebe8", dim: "#7d8293",
+    yellow: "#ffd166", cyan: "#4cc9f0", pink: "#ff5d8f", green: "#7ee081", orange: "#f4a261",
+    purple: "#b392f0", floor: "#f4f1ea", wall: "#262933", red: "#ff4d4d",
+};
+const SANS = "'Helvetica Neue', Helvetica, Arial, sans-serif";
+const MONO = "Menlo, Monaco, monospace";
+
+const clamp = (v, a = 0, b = 1) => Math.max(a, Math.min(b, v));
+const lerp = (a, b, u) => a + (b - a) * u;
+const ease = u => { u = clamp(u); return u < .5 ? 4 * u * u * u : 1 - Math.pow(-2 * u + 2, 3) / 2; };
+const seg = (t, a, b) => clamp((t - a) / (b - a));
+const fade = (t, a, b, f = .4) => Math.min(seg(t, a, a + f), 1 - seg(t, b - f, b));
+const trunc = v => v | 0;
+const fmt = (v, d = 2) => (typeof v === "number" ? v.toFixed(d) : String(v));
+
+// ---------------------------------------------------------------- drawing helpers
+
+function txt(s, x, y, o = {}) {
+    g.save();
+    g.globalAlpha *= o.alpha ?? 1;
+    g.font = `${o.weight ?? 500} ${o.size ?? 32}px ${o.font ?? SANS}`;
+    g.fillStyle = o.color ?? COL.text;
+    g.textAlign = o.align ?? "left";
+    g.textBaseline = o.base ?? "alphabetic";
+    if (o.spacing) g.letterSpacing = o.spacing + "px";
+    g.fillText(s, x, y);
+    const w = g.measureText(s).width;
+    g.restore();
+    return w;
+}
+
+function rrect(x, y, w, h, r) {
+    g.beginPath();
+    g.roundRect(x, y, w, h, r);
+}
+
+function panel(x, y, w, h, o = {}) {
+    g.save();
+    g.globalAlpha *= o.alpha ?? 1;
+    rrect(x, y, w, h, o.r ?? 18);
+    g.fillStyle = o.fill ?? COL.panel;
+    g.fill();
+    if (o.stroke) {
+        g.strokeStyle = o.stroke;
+        g.lineWidth = o.lw ?? 2;
+        g.stroke();
+    }
+    g.restore();
+}
+
+function arrow(x1, y1, x2, y2, o = {}) {
+    const c = o.color ?? COL.yellow, lw = o.lw ?? 4, hs = o.head ?? 16;
+    const a = Math.atan2(y2 - y1, x2 - x1);
+    g.save();
+    g.globalAlpha *= o.alpha ?? 1;
+    g.strokeStyle = c;
+    g.fillStyle = c;
+    g.lineWidth = lw;
+    g.lineCap = "round";
+    if (o.dash) g.setLineDash(o.dash);
+    g.beginPath();
+    g.moveTo(x1, y1);
+    g.lineTo(x2 - Math.cos(a) * hs * .6, y2 - Math.sin(a) * hs * .6);
+    g.stroke();
+    g.setLineDash([]);
+    g.beginPath();
+    g.moveTo(x2, y2);
+    g.lineTo(x2 - Math.cos(a - .45) * hs, y2 - Math.sin(a - .45) * hs);
+    g.lineTo(x2 - Math.cos(a + .45) * hs, y2 - Math.sin(a + .45) * hs);
+    g.closePath();
+    g.fill();
+    g.restore();
+}
+
+function curveArrow(x1, y1, cx, cy, x2, y2, o = {}) {
+    const c = o.color ?? COL.yellow, hs = o.head ?? 16;
+    g.save();
+    g.globalAlpha *= o.alpha ?? 1;
+    g.strokeStyle = c;
+    g.fillStyle = c;
+    g.lineWidth = o.lw ?? 4;
+    g.lineCap = "round";
+    g.beginPath();
+    g.moveTo(x1, y1);
+    g.quadraticCurveTo(cx, cy, x2, y2);
+    g.stroke();
+    const a = Math.atan2(y2 - cy, x2 - cx);
+    g.beginPath();
+    g.moveTo(x2, y2);
+    g.lineTo(x2 - Math.cos(a - .45) * hs, y2 - Math.sin(a - .45) * hs);
+    g.lineTo(x2 - Math.cos(a + .45) * hs, y2 - Math.sin(a + .45) * hs);
+    g.closePath();
+    g.fill();
+    g.restore();
+}
+
+const KEYWORDS = new Set(["for", "if", "else", "let", "const", "function", "return", "while", "eval", "unescape", "escape", "replace", "true", "undefined", "NaN"]);
+const DWITTER = new Set(["c", "x", "t", "S", "C", "T", "R", "Math", "ctx", "canvas"]);
+
+function tokColor(tok) {
+    if (/^\/\//.test(tok)) return COL.dim;
+    if (/^\d|^\.\d/.test(tok)) return COL.orange;
+    if (KEYWORDS.has(tok)) return COL.pink;
+    if (DWITTER.has(tok)) return COL.cyan;
+    if (/^[A-Za-z_$]/.test(tok)) return COL.text;
+    if (/^\s+$/.test(tok)) return null;
+    return "#a3a9ba";
+}
+
+// Draws one line of code with simple highlighting. `max` reveals only the first max chars.
+// `marks` is a list of [start, end, color] background highlights. Returns the char width.
+function code(line, x, y, o = {}) {
+    const size = o.size ?? 30;
+    g.save();
+    g.globalAlpha *= o.alpha ?? 1;
+    g.font = `500 ${size}px ${MONO}`;
+    g.textBaseline = "alphabetic";
+    const cw = g.measureText("M").width;
+    for (const [a, b, c] of o.marks ?? []) {
+        g.fillStyle = c;
+        rrect(x + a * cw - 3, y - size * .95, (b - a) * cw + 6, size * 1.3, 6);
+        g.fill();
+    }
+    const max = o.max ?? line.length;
+    let i = 0;
+    for (const m of line.matchAll(/(\/\/.*$)|(\d*\.?\d+(?:e\d+)?)|([A-Za-z_$][\w$]*)|(\s+)|(.)/g)) {
+        const tok = m[0];
+        const c = o.color ?? tokColor(tok);
+        for (const ch of tok) {
+            if (i >= max) break;
+            if (c) {
+                g.fillStyle = c;
+                g.fillText(ch, x + i * cw, y);
+            }
+            i++;
+        }
+    }
+    if (o.cursor && max < line.length) {
+        g.fillStyle = COL.yellow;
+        g.fillRect(x + max * cw, y - size * .85, 3, size);
+    }
+    g.restore();
+    return cw;
+}
+
+function charW(size) {
+    g.save();
+    g.font = `500 ${size}px ${MONO}`;
+    const w = g.measureText("M").width;
+    g.restore();
+    return w;
+}
+
+function keycap(x, y, label, on, o = {}) {
+    const s = o.size ?? 74;
+    g.save();
+    g.globalAlpha *= o.alpha ?? 1;
+    rrect(x, y + (on ? 6 : 0), s, s, 14);
+    g.fillStyle = on ? COL.yellow : COL.panel2;
+    g.fill();
+    if (!on) {
+        rrect(x, y + s - 6, s, 12, 10);
+        g.fillStyle = "#0a0b0e";
+        g.fill();
+        rrect(x, y, s, s, 14);
+        g.fillStyle = COL.panel2;
+        g.fill();
+    }
+    g.strokeStyle = on ? COL.yellow : "#3a3e4b";
+    g.lineWidth = 2;
+    rrect(x, y + (on ? 6 : 0), s, s, 14);
+    g.stroke();
+    g.restore();
+    txt(label, x + s / 2, y + s / 2 + (on ? 6 : 0) + 2, { size: s * .45, weight: 700, align: "center", base: "middle", color: on ? "#111" : COL.text, font: MONO, alpha: o.alpha });
+}
+
+function cursorIcon(x, y, s = 1) {
+    g.save();
+    g.translate(x, y);
+    g.scale(s, s);
+    g.beginPath();
+    g.moveTo(0, 0);
+    g.lineTo(0, 34);
+    g.lineTo(9, 26);
+    g.lineTo(15, 40);
+    g.lineTo(21, 37);
+    g.lineTo(15, 24);
+    g.lineTo(26, 24);
+    g.closePath();
+    g.fillStyle = "#fff";
+    g.fill();
+    g.strokeStyle = "#000";
+    g.lineWidth = 2.5;
+    g.stroke();
+    g.restore();
+}
+
+function background() {
+    g.fillStyle = COL.bg;
+    g.fillRect(0, 0, W, H);
+    g.fillStyle = "#16181f";
+    for (let y = 30; y < H; y += 60) {
+        for (let x = 30; x < W; x += 60) g.fillRect(x - 1, y - 1, 2, 2);
+    }
+}
+
+function chapter(num, title, t) {
+    const a = seg(t, 0, .5);
+    txt(num, 70, 84, { size: 26, weight: 800, color: COL.yellow, alpha: a, font: MONO });
+    txt(title.toUpperCase(), 125, 84, { size: 26, weight: 700, color: COL.text, alpha: a, spacing: 4 });
+}
+
+// ---------------------------------------------------------------- the dweet itself
+
+const DW = 1927;                         // 1920 | 7, the canvas width the dweet ends up with
+const KEYCODE = { a: 65, s: 83, d: 68, w: 87 };
+const TAU = 2 * Math.PI;
+const mod = (a, m) => ((a % m) + m) % m;
+const keyAngle = k => (KEYCODE[k] | 57) * 527;
+const WOFF = mod(keyAngle("w"), TAU);    // w walks toward T + 0.51, the middle of the screen
+const isOpen = (x, z) => ((x | z) % 9) > 2;
+const isOpenAnd = (x, z) => (x & z) !== 0; // the original dweet's Sierpinski rule
+
+// Runs the real dweet loop on the offscreen canvas `dc` (1927 x 1080).
+// mode picks which version of the fillRect to use, so the drawing can be built up piece by piece.
+// stopJ draws only columns j > stopJ (to watch it draw). hits[j] receives each column's ray depth.
+function dweet(X, Z, T, o = {}) {
+    dc.width = DW;
+    dc.height = 1080;
+    const w = DW;
+    const mode = o.mode ?? "final";
+    const stopJ = o.stopJ ?? 0;
+    dx.fillStyle = "#fff";
+    dx.fillRect(0, 0, w, 1080);
+    dx.fillStyle = "#000";
+    let R = 1;
+    for (let j = w; j;) {
+        const D = T + j / w;
+        if (isOpen(X - R * Math.sin(D), Z + R * Math.cos(D)) && R < 400) {
+            R += .1;
+            continue;
+        }
+        if (o.hits) o.hits[j] = R;
+        if (j > stopJ) {
+            if (mode === "final") dx.fillRect(j, 540 - 1e3 / R, 2 / R, w / R);
+            else if (mode === "depth") dx.fillRect(j, 1080 - R * 60, 1, R * 60);
+            else if (mode === "height") dx.fillRect(j, 0, 1, w / R);
+            else if (mode === "center") dx.fillRect(j, 540 - 1e3 / R, 1, w / R);
+        }
+        j--;
+        R = 1;
+    }
+    return w;
+}
+
+// Draws the dweet canvas into a rect, with a frame and a label.
+function canvasView(x, y, w, label, o = {}) {
+    const h = w * 1080 / DW;
+    g.save();
+    g.globalAlpha *= o.alpha ?? 1;
+    g.fillStyle = "#000";
+    g.fillRect(x - 3, y - 3, w + 6, h + 6);
+    g.imageSmoothingEnabled = true;
+    g.imageSmoothingQuality = "high";
+    g.drawImage(dc, x, y, w, h);
+    g.restore();
+    if (label) txt(label, x, y - 16, { size: 22, weight: 700, color: COL.dim, spacing: 3, alpha: o.alpha });
+    return h;
+}
+
+// ---------------------------------------------------------------- bird's eye map
+
+// A cell's value is sampled at its middle, the way | truncates any point inside it.
+const cellC = i => Math.trunc(i + .5);
+
+// view = { x, y, w, h, cx, cz, s }: s is pixels per world unit, (cx, cz) the world point at the center.
+// The map is drawn X to the right and Z down, which keeps it a true (unmirrored) top view of the canvas.
+function toScreen(v, X, Z) {
+    return [v.x + v.w / 2 + (X - v.cx) * v.s, v.y + v.h / 2 + (Z - v.cz) * v.s];
+}
+
+// o.numbers: alpha of the per-cell numbers, o.numMode: "or" shows x|z, "mod" shows (x|z)%9.
+// o.hot: alpha of the red tint on cells that are walls. o.wallAlpha: how dark the walls are.
+// o.rule: which cells are open. o.reach / o.reachD: flood-fill distances, cells up to reachD glow.
+function drawMap(v, o = {}) {
+    const rule = o.rule ?? isOpen;
+    g.save();
+    g.globalAlpha *= o.alpha ?? 1;
+    const A = g.globalAlpha;
+    rrect(v.x, v.y, v.w, v.h, 16);
+    g.clip();
+    g.fillStyle = COL.floor;
+    g.fillRect(v.x, v.y, v.w, v.h);
+    const x0 = Math.floor(v.cx - v.w / 2 / v.s) - 1, x1 = Math.ceil(v.cx + v.w / 2 / v.s) + 1;
+    const z0 = Math.floor(v.cz - v.h / 2 / v.s) - 1, z1 = Math.ceil(v.cz + v.h / 2 / v.s) + 1;
+    const wallA = o.wallAlpha ?? 1;
+    for (let i = x0; i <= x1; i++) {
+        for (let k = z0; k <= z1; k++) {
+            const a = cellC(i), b = cellC(k);
+            const open = rule(a, b);
+            const [sx, sy] = toScreen(v, i, k);
+            if (!open) {
+                if (o.hot) {
+                    g.globalAlpha = A * o.hot * (1 - wallA);
+                    g.fillStyle = "#ffb3b3";
+                    g.fillRect(sx, sy, v.s + .6, v.s + .6);
+                }
+                g.globalAlpha = A * wallA;
+                g.fillStyle = o.wallColor ?? COL.wall;
+                g.fillRect(sx, sy, v.s + .6, v.s + .6);
+                g.globalAlpha = A;
+            } else if (o.reach) {
+                const d = o.reach.get(i + "," + k);
+                if (d !== undefined && d <= o.reachD) {
+                    g.fillStyle = o.reachColor ?? "rgba(126,224,129,.55)";
+                    g.fillRect(sx, sy, v.s + .6, v.s + .6);
+                }
+            }
+            if (o.numbers && v.s > 30) {
+                const na = clamp((v.s - 30) / 15) * o.numbers;
+                const or = a | b;
+                const val = o.numMode === "mod" ? or % 9 : or;
+                txt(String(val), sx + v.s / 2, sy + v.s / 2 + 1, {
+                    size: v.s * (String(val).length > 2 ? .3 : .38), weight: 700, align: "center", base: "middle", font: MONO,
+                    color: !open && o.hot ? (wallA > .5 ? COL.red : "#c0392b") : "#9b9686", alpha: na,
+                });
+            }
+        }
+    }
+    if (o.grid !== false && v.s > 14) {
+        g.strokeStyle = "rgba(0,0,0,.08)";
+        g.lineWidth = 1;
+        g.beginPath();
+        for (let i = x0; i <= x1; i++) {
+            const [sx] = toScreen(v, i, 0);
+            g.moveTo(sx, v.y);
+            g.lineTo(sx, v.y + v.h);
+        }
+        for (let k = z0; k <= z1; k++) {
+            const [, sy] = toScreen(v, 0, k);
+            g.moveTo(v.x, sy);
+            g.lineTo(v.x + v.w, sy);
+        }
+        g.stroke();
+    }
+    g.restore();
+    if (o.label) txt(o.label, v.x, v.y - 16, { size: 22, weight: 700, color: COL.dim, spacing: 3, alpha: o.alpha });
+}
+
+function clipMap(v) {
+    g.save();
+    rrect(v.x, v.y, v.w, v.h, 16);
+    g.clip();
+}
+
+const dirX = D => -Math.sin(D), dirZ = D => Math.cos(D);
+
+// The player: a dot, the 1 radian field of view from T to T + 1, and an arrow to its middle.
+function drawPlayer(v, X, Z, T, o = {}) {
+    clipMap(v);
+    g.globalAlpha *= o.alpha ?? 1;
+    const [sx, sy] = toScreen(v, X, Z);
+    const r = o.r ?? 13;
+    if (typeof T === "number" && o.cone !== false) {
+        const len = o.coneLen ?? 3.2;
+        g.beginPath();
+        g.moveTo(sx, sy);
+        for (let k = 0; k <= 20; k++) {
+            const D = T + k / 20;
+            g.lineTo(sx + dirX(D) * len * v.s, sy + dirZ(D) * len * v.s);
+        }
+        g.closePath();
+        g.fillStyle = "rgba(255,209,102,.28)";
+        g.fill();
+    }
+    g.beginPath();
+    g.arc(sx, sy, r, 0, TAU);
+    g.fillStyle = o.color ?? COL.pink;
+    g.fill();
+    g.lineWidth = 3;
+    g.strokeStyle = "#fff";
+    g.stroke();
+    if (typeof T === "number") {
+        const F = T + .5;
+        arrow(sx, sy, sx + dirX(F) * (r + 26), sy + dirZ(F) * (r + 26), { color: "#111", lw: 4, head: 13 });
+    }
+    g.restore();
+}
+
+// Rays from the player to where each column hit, on the map. Uses hits[] from dweet().
+function drawFan(v, X, Z, T, hits, w, o = {}) {
+    clipMap(v);
+    const [sx, sy] = toScreen(v, X, Z);
+    const step = o.step ?? 6;
+    const from = o.from ?? w, to = o.to ?? 1;
+    g.lineWidth = o.lw ?? 1.5;
+    for (let j = from; j >= to; j -= step) {
+        const R = hits[j];
+        if (!R) continue;
+        const D = T + j / w;
+        g.strokeStyle = o.color ?? "rgba(255,93,143,.45)";
+        g.beginPath();
+        g.moveTo(sx, sy);
+        g.lineTo(sx + dirX(D) * R * v.s, sy + dirZ(D) * R * v.s);
+        g.stroke();
+    }
+    g.restore();
+}
+
+// Marches one ray exactly like the dweet. Returns every sample.
+function march(X, Z, D) {
+    const pts = [];
+    let R = 1;
+    for (;;) {
+        const rx = X + dirX(D) * R, rz = Z + dirZ(D) * R;
+        const or = rx | rz;
+        const open = or % 9 > 2;
+        pts.push({ R, rx, rz, or, m: or % 9, open });
+        if (!open || R > 300) return pts;
+        R += .1;
+    }
+}
+
+// Flood fill over whole cells from a start cell: Map "x,z" -> steps.
+function floodFill(rule, sx, sz, n) {
+    const out = new Map([[sx + "," + sz, 0]]);
+    let front = [[sx, sz]], d = 0;
+    while (front.length) {
+        d++;
+        const next = [];
+        for (const [x, z] of front) {
+            for (const [ex, ez] of [[1, 0], [-1, 0], [0, 1], [0, -1]]) {
+                const a = x + ex, b = z + ez;
+                if (a < 0 || b < 0 || a >= n || b >= n || !rule(a, b) || out.has(a + "," + b)) continue;
+                out.set(a + "," + b, d);
+                next.push([a, b]);
+            }
+        }
+        front = next;
+    }
+    return out;
+}
+
+// ---------------------------------------------------------------- scripted input
+
+// The dweet's own key handler: D = T + (key | 57) * 527, and step 1/9 that way only if W(D) is open.
+// W reads R, which is true (1) between frames, so it looks exactly 1 unit ahead.
+function press(st, k) {
+    const D = st.T + keyAngle(k);
+    const px = st.X + dirX(D), pz = st.Z + dirZ(D);
+    const ok = isOpen(px, pz);
+    if (ok) {
+        st.X += dirX(D) / 9;
+        st.Z += dirZ(D) / 9;
+    }
+    return { ok, px, pz };
+}
+
+const headingTo = (ex, ez) => Math.atan2(-ex, ez);
+
+// ops: {wait:n} {look:T, n} {key, n, every} {to:[x,z], every}
+// Every frame records X, Z, T, the key held, and the last probe (where W looked and what it said).
+function simulate(s0, ops) {
+    const st = { ...s0 };
+    const out = [];
+    let probe = null;
+    const push = k => out.push({ X: st.X, Z: st.Z, T: st.T, key: k ?? "", probe: k ? probe : null });
+    for (const op of ops) {
+        if (op.wait) for (let f = 0; f < op.wait; f++) push();
+        if (op.look !== undefined) {
+            const a = st.T, b = op.look;
+            for (let f = 1; f <= op.n; f++) {
+                st.T = lerp(a, b, ease(f / op.n));
+                push();
+            }
+        }
+        if (op.key) {
+            const every = op.every ?? 2;
+            for (let f = 0; f < op.n; f++) {
+                if (f % every === 0) probe = press(st, op.key);
+                push(op.key);
+            }
+        }
+        if (op.to) {
+            const every = op.every ?? 2;
+            let best = Infinity, stuck = 0;
+            for (;;) {
+                const ex = op.to[0] - st.X, ez = op.to[1] - st.Z;
+                const dist = Math.hypot(ex, ez);
+                if (dist < best - .01) {
+                    best = dist;
+                    stuck = 0;
+                }
+                if (dist < .15 || stuck++ > 60) break;
+                let want = headingTo(ex, ez) - WOFF;
+                while (want - st.T > Math.PI) want -= TAU;
+                while (want - st.T < -Math.PI) want += TAU;
+                const diff = want - st.T;
+                st.T += Math.sign(diff) * Math.min(Math.abs(diff), .06);
+                const walking = Math.abs(diff) < .3;
+                if (walking && out.length % every === 0) probe = press(st, "w");
+                push(walking ? "w" : "");
+            }
+        }
+    }
+    return out;
+}
+
+// The T that makes w walk along a world direction.
+const faceT = (ex, ez) => headingTo(ex, ez) - WOFF;
+
+const atFrame = (walk, f) => walk[clamp(Math.floor(f), 0, walk.length - 1)];
+
+// ---------------------------------------------------------------- code on screen
+
+const tint = (hex, a) => `rgba(${parseInt(hex.slice(1, 3), 16)},${parseInt(hex.slice(3, 5), 16)},${parseInt(hex.slice(5, 7), 16)},${a})`;
+
+// The whole dweet written out the normal way. Chapters point into it by line number.
+const NORMAL = [
+    "let X = 7, Z = 7;      // where you stand",
+    "let T = 7;             // which way you look",
+    "",
+    "// floor or wall? (0, 1 or 2 is a wall)",
+    "function isOpen(x, z) {",
+    "    return (x | z) % 9 > 2;",
+    "}",
+    "",
+    "// is the spot `dist` away at `angle` floor?",
+    "function openAhead(angle, dist) {",
+    "    return isOpen(X - dist * Math.sin(angle),",
+    "                  Z + dist * Math.cos(angle));",
+    "}",
+    "",
+    "onmousemove = e => {",
+    "    T = e.x / 90;",
+    "};",
+    "",
+    "onkeydown = e => {",
+    "    const angle = T + (e.which | 57) * 527;",
+    "    if (openAhead(angle, 1)) {",
+    "        X -= Math.sin(angle) / 9;",
+    "        Z += Math.cos(angle) / 9;",
+    "    }",
+    "};",
+    "",
+    "function frame() {",
+    "    const w = canvas.width = 1927; // clears",
+    "    for (let col = w; col > 0; col--) {",
+    "        const angle = T + col / w;",
+    "        let dist = 1;",
+    "        while (openAhead(angle, dist))",
+    "            dist += 0.1;",
+    "        ctx.fillRect(col, 540 - 1000 / dist,",
+    "                     2 / dist, w / dist);",
+    "    }",
+    "}",
+];
+
+// Lines of code with optional per-line reveal, focus (others dimmed) and marks.
+function codeBlock(lines, x, y, o = {}) {
+    const size = o.size ?? 26, lh = o.lh ?? size * 1.42;
+    lines.forEach((l, i) => {
+        const ra = o.reveal === undefined ? 1 : clamp(o.reveal - i);
+        if (ra <= 0) return;
+        const dim = o.focus && !o.focus.includes(i) ? (o.dimTo ?? .25) : 1;
+        code(l, x, y + i * lh, { size, alpha: (o.alpha ?? 1) * ra * dim, marks: o.marks?.[i] });
+    });
+    return lh;
+}
+
+// The minified piece on top, the written-out version below, and matching colored marks joined by lines.
+// pairs: { m: [line, text, from], n: [line, text, from], color, at }
+function explain(t, o) {
+    const ms = o.miniSize ?? 36, ns = o.normSize ?? 30;
+    const mcw = charW(ms), ncw = charW(ns);
+    const mlh = ms * 1.5, nlh = ns * 1.45;
+    const mx = o.mx ?? 960 - Math.max(...o.mini.map(l => l.length)) * mcw / 2;
+    const my = o.my ?? 240;
+    const nx = o.nx ?? 960 - Math.max(...o.norm.map(l => l.length)) * ncw / 2;
+    const ny = o.ny ?? my + (o.mini.length - 1) * mlh + 190;
+    const a0 = seg(t, 0, .5) * (o.alpha ?? 1);
+    const na = seg(t, o.normAt ?? 1, (o.normAt ?? 1) + .6) * (o.alpha ?? 1);
+    txt("MINIFIED", mx, my - ms - 16, { size: 20, weight: 800, color: COL.dim, spacing: 3, alpha: a0 });
+    txt("WRITTEN OUT", nx, ny - ns - 22, { size: 20, weight: 800, color: COL.dim, spacing: 3, alpha: na });
+    const mm = o.mini.map(() => []), nm = o.norm.map(() => []);
+    for (const p of o.pairs) {
+        const pa = seg(t, p.at, p.at + .5) * (o.alpha ?? 1);
+        if (pa <= 0) continue;
+        const ma = o.mini[p.m[0]].indexOf(p.m[1], p.m[2] ?? 0);
+        const nb = o.norm[p.n[0]].indexOf(p.n[1], p.n[2] ?? 0);
+        mm[p.m[0]].push([ma, ma + p.m[1].length, tint(p.color, .32 * pa)]);
+        nm[p.n[0]].push([nb, nb + p.n[1].length, tint(p.color, .32 * pa)]);
+        const x1 = mx + (ma + p.m[1].length / 2) * mcw, y1 = my + p.m[0] * mlh + ms * .42;
+        const x2 = nx + (nb + p.n[1].length / 2) * ncw, y2 = ny + p.n[0] * nlh - ns * 1.02;
+        g.save();
+        g.globalAlpha = pa * .85;
+        g.strokeStyle = p.color;
+        g.lineWidth = 2.5;
+        g.setLineDash([6, 6]);
+        g.beginPath();
+        g.moveTo(x1, y1);
+        g.bezierCurveTo(x1, (y1 + y2) / 2, x2, (y1 + y2) / 2, x2, y2);
+        g.stroke();
+        g.restore();
+    }
+    o.mini.forEach((l, i) => code(l, mx, my + i * mlh, { size: ms, alpha: a0, marks: mm[i] }));
+    o.norm.forEach((l, i) => code(l, nx, ny + i * nlh, { size: ns, alpha: na, marks: nm[i] }));
+}
+
+// A small rounded label with a value, used for live readouts.
+function readout(label, value, x, y, color, o = {}) {
+    code(label, x, y, { size: o.size ?? 30, color: COL.dim, alpha: o.alpha });
+    code(String(value), x + (o.gap ?? 150), y, { size: o.size ?? 30, color, alpha: o.alpha });
+}
+
+function bitRow(n, bits, x, y, color, o = {}) {
+    const s = o.cell ?? 48, a = o.alpha ?? 1;
+    const str = n.toString(2).padStart(bits, "0");
+    for (let i = 0; i < bits; i++) {
+        const on = str[i] === "1";
+        g.save();
+        g.globalAlpha = a;
+        rrect(x + i * (s + 8), y, s, s, 8);
+        g.fillStyle = on ? color : "#1c1f27";
+        g.fill();
+        g.restore();
+        txt(str[i], x + i * (s + 8) + s / 2, y + s / 2 + 2, { size: s * .5, align: "center", base: "middle", weight: 800, color: on ? "#111" : COL.dim, font: MONO, alpha: a });
+    }
+}
+
+// ---------------------------------------------------------------- scenes
+
+const SCENES = [];
+const CAPTIONS = [];
+let sceneStart = 0;
+
+function scene(dur, caps, draw) {
+    SCENES.push({ start: sceneStart, dur, draw });
+    for (const [a, b, text] of caps) CAPTIONS.push({ a: sceneStart + a, b: sceneStart + b, text });
+    sceneStart += dur;
+}
+
+const HITS = new Float32Array(2000);
+
+// Bird's eye on the left, the canvas on the right.
+const SPLIT_MAP = { x: 70, y: 140, w: 700, h: 680 };
+const SPLIT_CANVAS = { x: 850, y: 140, w: 1000 };
+const INFO_Y = 730, INFO_H = 175;
+
+function splitScene(st, o = {}) {
+    const w = dweet(st.X, st.Z, st.T, { hits: HITS, mode: o.mode, stopJ: o.stopJ });
+    const v = { ...SPLIT_MAP, cx: o.cx ?? st.X, cz: o.cz ?? st.Z, s: o.s ?? 60 };
+    drawMap(v, { label: "BIRD'S EYE  (THE WORLD)" });
+    if (o.fan !== false) drawFan(v, st.X, st.Z, st.T, HITS, w, { from: w, to: (o.stopJ ?? 0) + 1, step: o.fanStep ?? 8 });
+    if (o.probe && st.probe) drawProbe(v, st);
+    drawPlayer(v, st.X, st.Z, st.T, { cone: o.cone ?? false });
+    const h = canvasView(SPLIT_CANVAS.x, SPLIT_CANVAS.y, SPLIT_CANVAS.w, "THE CANVAS  (WHAT YOU SEE)");
+    return { v, w, h };
+}
+
+// Where the key handler looked: a line 1 unit ahead, green if open, red if wall.
+function drawProbe(v, st, o = {}) {
+    const p = st.probe;
+    const [ax, ay] = toScreen(v, st.X, st.Z);
+    const [bx, by] = toScreen(v, p.px, p.pz);
+    const c = p.ok ? COL.green : COL.red;
+    clipMap(v);
+    g.globalAlpha *= o.alpha ?? 1;
+    g.strokeStyle = c;
+    g.lineWidth = 4;
+    g.setLineDash([8, 6]);
+    g.beginPath();
+    g.moveTo(ax, ay);
+    g.lineTo(bx, by);
+    g.stroke();
+    g.setLineDash([]);
+    g.beginPath();
+    g.arc(bx, by, 11, 0, TAU);
+    g.fillStyle = c;
+    g.fill();
+    g.lineWidth = 3;
+    g.strokeStyle = "#111";
+    g.stroke();
+    if (!p.ok) {
+        g.strokeStyle = "#fff";
+        g.lineWidth = 3;
+        g.beginPath();
+        g.moveTo(bx - 5, by - 5);
+        g.lineTo(bx + 5, by + 5);
+        g.moveTo(bx + 5, by - 5);
+        g.lineTo(bx - 5, by + 5);
+        g.stroke();
+    }
+    g.restore();
+}
+
+function keycaps(x, y, held, s = 66) {
+    keycap(x + s + 10, y, "W", held === "w", { size: s });
+    keycap(x, y + s + 10, "A", held === "a", { size: s });
+    keycap(x + s + 10, y + s + 10, "S", held === "s", { size: s });
+    keycap(x + 2 * s + 20, y + s + 10, "D", held === "d", { size: s });
+}
+
+// 00 cold open -----------------------------------------------------------
+
+const WALK_OPEN = simulate({ X: 7, Z: 7, T: 7 }, [
+    { wait: 20 },
+    { look: faceT(1, .1), n: 60 },
+    { to: [14.6, 7.5] },
+    { to: [14.5, 14.6] },
+    { to: [29.5, 14.6] },
+    { wait: 10 },
+]);
+
+scene(14, [
+    [.3, 5.2, "A first-person 3D walker with solid walls. Mouse to look, WASD to walk."],
+    [5.5, 13.7, "The whole program is 192 characters, packed into dwitter's 140. Let's build it up, one idea at a time."],
+], t => {
+    const st = atFrame(WALK_OPEN, t * FPS);
+    const w = dweet(st.X, st.Z, st.T, { hits: HITS });
+    g.drawImage(dc, 0, 0, W, H);
+    const a = fade(t, .2, 13.9, .6);
+    g.save();
+    g.globalAlpha = a * .88;
+    g.fillStyle = COL.bg;
+    rrect(60, 60, 830, 210, 20);
+    g.fill();
+    g.restore();
+    txt("WASD MOUSE", 100, 160, { size: 86, weight: 900, color: COL.yellow, alpha: a, spacing: 4 });
+    txt("golfed, now with walls  ·  140 chars", 104, 225, { size: 32, weight: 600, color: COL.text, alpha: a, font: MONO });
+    const v = { x: 1460, y: 60, w: 400, h: 400, cx: st.X, cz: st.Z, s: 28 };
+    const ia = seg(t, 1, 2);
+    drawMap(v, { alpha: ia, grid: false });
+    g.save();
+    g.globalAlpha = ia;
+    drawFan(v, st.X, st.Z, st.T, HITS, w, { step: 12, lw: 1 });
+    drawPlayer(v, st.X, st.Z, st.T, { r: 8 });
+    g.restore();
+    txt("BIRD'S EYE", 1460, 492, { size: 20, weight: 800, color: "#111", alpha: ia, spacing: 3 });
+});
+
+// 01 the whole thing ------------------------------------------------------
+
+function wrap(s, n) {
+    const out = [];
+    for (let i = 0; i < s.length; i += n) out.push(s.slice(i, i + n));
+    return out;
+}
+
+function glyphBox(ch, x, y, size, o = {}) {
+    const cp = ch.codePointAt(0).toString(16).toUpperCase();
+    g.save();
+    g.globalAlpha *= o.alpha ?? 1;
+    rrect(x - size / 2, y - size / 2, size, size, size * .12);
+    g.fillStyle = "#1a1d25";
+    g.fill();
+    g.strokeStyle = o.stroke ?? "#4a5064";
+    g.lineWidth = Math.max(1.5, size * .03);
+    g.stroke();
+    g.restore();
+    txt(cp, x, y + size * .1, { size: size * .26, align: "center", color: COL.text, font: MONO, alpha: o.alpha, weight: 700 });
+}
+
+scene(30, [
+    [.3, 5.8, "Here is the dweet as you'd paste it. Almost all of it is characters no font can draw."],
+    [6, 11.8, "Each one secretly holds two ASCII letters, and the wrapper decodes them back. (The first video explains how.)"],
+    [12, 17.8, "Decoded, it's 192 characters of JavaScript in one dense line."],
+    [18, 24.8, "Written out the normal way, the same program is about 37 lines."],
+    [25, 29.8, "We'll walk through it in six steps: the world, rays, drawing, mouse, keys, collision."],
+], t => {
+    background();
+    chapter("00", "The whole thing", t);
+    // the packed dweet as a grid of code points
+    const pa = 1 - seg(t, 11.6, 12.2);
+    if (pa > 0) {
+        const cell = 56, cols = 22, pitch = 72, gx = 960 - (cols * pitch) / 2 + pitch / 2, gy = 260;
+        code(PRE, gx - 30, 215, { size: 30, alpha: pa * seg(t, .2, .8) });
+        GLYPHS.forEach((ch, k) => {
+            const cx = gx + (k % cols) * pitch, cy = gy + Math.floor(k / cols) * pitch + 20;
+            const ap = seg(t, .4 + k * .015, .8 + k * .015);
+            const focus = t > 6 && t < 11.6 && k !== 0 ? .3 : 1;
+            glyphBox(ch, cx, cy, cell, { alpha: pa * ap * focus, stroke: t > 6 && k === 0 ? COL.yellow : undefined });
+            if (k === 0 && t > 6.5) {
+                txt(UNPACKED.slice(0, 2), cx, cy + 78, { size: 34, weight: 800, align: "center", color: COL.cyan, font: MONO, alpha: pa * seg(t, 6.5, 7.2) });
+            }
+        });
+        const rows = Math.ceil(GLYPHS.length / cols);
+        code(POST, gx - 30, gy + rows * pitch + 60, { size: 30, alpha: pa * seg(t, .2, .8) });
+        const n = [...(PRE + PACKED + POST)].length;
+        panel(1520, 110, 330, 80, { fill: COL.panel2, alpha: pa * seg(t, 1, 1.5) });
+        txt(`${n} chars`, 1685, 164, { size: 42, weight: 800, align: "center", color: COL.yellow, alpha: pa * seg(t, 1, 1.5), font: MONO });
+    }
+    // decoded, one line
+    const ua = seg(t, 12, 12.6) * (1 - seg(t, 17.6, 18.2));
+    if (ua > 0) {
+        wrap(UNPACKED, 52).forEach((l, i) => code(l, 960 - 52 * charW(40) / 2, 330 + i * 70, { size: 40, alpha: ua * seg(t, 12.2 + i * .3, 12.8 + i * .3) }));
+        panel(1520, 110, 330, 80, { fill: "#203a2a", alpha: ua });
+        txt(`${UNPACKED.length} chars`, 1685, 164, { size: 42, weight: 800, align: "center", color: COL.green, alpha: ua, font: MONO });
+    }
+    // written out
+    const na = seg(t, 18, 18.6) * (1 - seg(t, 24.6, 25.2));
+    if (na > 0) {
+        const half = 18;
+        codeBlock(NORMAL.slice(0, half), 140, 170, { size: 23, lh: 37, alpha: na, reveal: (t - 18) * 7 });
+        codeBlock(NORMAL.slice(half), 1000, 170, { size: 23, lh: 37, alpha: na, reveal: (t - 18) * 7 - half });
+    }
+    // the six steps
+    const sa = seg(t, 25, 25.5);
+    if (sa > 0) {
+        const steps = [["1", "The world", "why (X|Z)%9>2 makes a good level"], ["2", "Rays", "marching out from you, one per column"], ["3", "Drawing", "turning distance into a wall slice"], ["4", "Mouse", "T = e.x/90"], ["5", "Keys", "(e.which|57)*527"], ["6", "Collision", "one function shared by rays and keys"]];
+        steps.forEach(([n, a, b], k) => {
+            const ka = seg(t, 25.2 + k * .5, 25.7 + k * .5);
+            const y = 200 + k * 112;
+            panel(380, y, 1160, 90, { fill: COL.panel, alpha: ka });
+            txt(n, 440, y + 60, { size: 44, weight: 900, color: COL.yellow, alpha: ka, font: MONO, align: "center" });
+            txt(a, 500, y + 58, { size: 38, weight: 800, color: COL.text, alpha: ka });
+            txt(b, 800, y + 57, { size: 28, color: COL.dim, alpha: ka, font: MONO });
+        });
+    }
+});
+
+// 01 the world --------------------------------------------------------------
+
+function axisLabels(v, a, nx, nz) {
+    if (a <= 0) return;
+    for (let i = 0; i <= nx; i++) {
+        const [sx] = toScreen(v, i + .5, 0);
+        if (sx > v.x && sx < v.x + v.w) txt(String(i), sx, v.y - 12, { size: 20, align: "center", color: COL.cyan, font: MONO, alpha: a, weight: 800 });
+    }
+    for (let k = 0; k <= nz; k++) {
+        const [, sy] = toScreen(v, 0, k + .5);
+        if (sy > v.y && sy < v.y + v.h) txt(String(k), v.x - 14, sy + 7, { size: 20, align: "right", color: COL.pink, font: MONO, alpha: a, weight: 800 });
+    }
+    txt("X →", v.x + v.w, v.y - 42, { size: 22, align: "right", color: COL.cyan, font: MONO, alpha: a, weight: 800 });
+    txt("Z ↓", v.x - 14, v.y - 12, { size: 22, align: "right", color: COL.pink, font: MONO, alpha: a, weight: 800 });
+}
+
+function outlineCell(v, i, k, color, a = 1) {
+    const [sx, sy] = toScreen(v, i, k);
+    g.save();
+    g.globalAlpha = a;
+    g.strokeStyle = color;
+    g.lineWidth = 5;
+    g.strokeRect(sx + 2, sy + 2, v.s - 4, v.s - 4);
+    g.restore();
+}
+
+const GRID_VIEW = { x: 160, y: 175, w: 1660, h: 700, s: 62, cx: 13.39, cz: 5.65 };
+
+// numbers in each cell: x | z
+scene(17, [
+    [.3, 5.8, "There's no level data anywhere. Every cell's fate comes from its two coordinates."],
+    [6, 11.8, "Step one: OR the bits of X and Z together. Here X = 5 and Z = 10."],
+    [12, 16.8, "0101 OR 1010 = 1111, which is 15. Every cell gets a number this way."],
+], t => {
+    background();
+    chapter("01", "The world", t);
+    const v = GRID_VIEW;
+    drawMap(v, { numbers: seg(t, 1, 3), numMode: "or", wallAlpha: 0 });
+    axisLabels(v, seg(t, .5, 1), 26, 11);
+    const ea = seg(t, 6, 6.6);
+    if (ea > 0) {
+        outlineCell(v, 5, 10, COL.yellow, ea);
+        panel(1170, 520, 620, 330, { fill: "#11131af0", stroke: "#2c303c", alpha: ea });
+        const rows = [["X = 5", 5, COL.cyan, 6.4], ["Z = 10", 10, COL.pink, 7.4], ["X|Z = 15", 15, COL.yellow, 12.2]];
+        rows.forEach(([lab, n, c, at], k) => {
+            const ra = ea * seg(t, at, at + .5);
+            const y = 560 + k * 92;
+            code(lab, 1200, y + 42, { size: 32, color: c, alpha: ra });
+            bitRow(n, 4, 1480, y, c, { alpha: ra, cell: 58 });
+        });
+        const la = seg(t, 12.2, 12.7) * ea;
+        g.save();
+        g.globalAlpha = la;
+        g.fillStyle = COL.dim;
+        g.fillRect(1480, 735, 4 * 66 - 8, 3);
+        g.restore();
+        txt("a bit is 1 if it's 1 in either", 1480, 830, { size: 22, color: COL.dim, alpha: seg(t, 13, 13.5) * ea });
+    }
+});
+
+// remainder after dividing by 9
+scene(16, [
+    [.3, 5.8, "Step two: % 9, the remainder after dividing by 9. Think of a clock with 9 hours."],
+    [6, 10.8, "15 goes once around the clock and lands on 6. Every number becomes 0 to 8."],
+    [11, 15.8, "The pattern starts to show: the numbers go round and round as they grow."],
+], t => {
+    background();
+    chapter("01", "The world", t);
+    const v = GRID_VIEW;
+    const mix = ease(seg(t, 10.5, 12));
+    drawMap(v, { numbers: 1 - mix, numMode: "or", wallAlpha: 0 });
+    drawMap(v, { numbers: mix, numMode: "mod", wallAlpha: 0, alpha: mix, grid: false });
+    axisLabels(v, 1, 26, 11);
+    const ca = fade(t, .4, 11.2, .5);
+    if (ca > 0) {
+        outlineCell(v, 5, 10, COL.yellow, ca);
+        panel(1170, 470, 620, 390, { fill: "#11131af0", stroke: "#2c303c", alpha: ca });
+        const cx = 1340, cy = 665, r = 135;
+        for (let h = 0; h < 9; h++) {
+            const a = -Math.PI / 2 + h * TAU / 9;
+            const hx = cx + Math.cos(a) * r, hy = cy + Math.sin(a) * r;
+            g.save();
+            g.globalAlpha = ca;
+            g.beginPath();
+            g.arc(hx, hy, 26, 0, TAU);
+            g.fillStyle = h <= 2 ? "#3a2026" : COL.panel2;
+            g.fill();
+            g.restore();
+            txt(String(h), hx, hy + 2, { size: 26, weight: 800, align: "center", base: "middle", font: MONO, color: h <= 2 ? COL.red : COL.text, alpha: ca });
+        }
+        // the hand counts up to 15
+        const n = Math.min(15, Math.floor(lerp(0, 15.99, seg(t, 6, 9.5))));
+        const a = -Math.PI / 2 + (n % 9) * TAU / 9;
+        g.save();
+        g.globalAlpha = ca;
+        g.strokeStyle = COL.yellow;
+        g.lineWidth = 6;
+        g.lineCap = "round";
+        g.beginPath();
+        g.moveTo(cx, cy);
+        g.lineTo(cx + Math.cos(a) * (r - 40), cy + Math.sin(a) * (r - 40));
+        g.stroke();
+        g.restore();
+        code(`count: ${String(n).padStart(2)}`, 1520, 600, { size: 30, color: COL.yellow, alpha: ca * seg(t, 6, 6.4) });
+        code(`lands: ${n % 9}`, 1520, 650, { size: 30, color: COL.text, alpha: ca * seg(t, 6, 6.4) });
+        code("15 % 9 = 6", 1520, 740, { size: 30, color: COL.green, alpha: ca * seg(t, 9.6, 10.1) });
+    }
+});
+
+// 0, 1, 2 are walls
+scene(14, [
+    [.3, 5.3, "Step three: > 2. If the cell landed on 0, 1 or 2, it's a wall. 3 to 8 is floor."],
+    [5.5, 9.8, "That's the whole rule: (X|Z) % 9 > 2 means you can stand there."],
+    [10, 13.8, "And (7,7), where you start, is 7: floor, as it should be."],
+], t => {
+    background();
+    chapter("01", "The world", t);
+    const v = GRID_VIEW;
+    drawMap(v, { numbers: 1, numMode: "mod", hot: seg(t, .6, 1.6), wallAlpha: ease(seg(t, 3.5, 5.5)) });
+    axisLabels(v, 1, 26, 11);
+    const fa = seg(t, 5.5, 6);
+    panel(560, 905 - 70, 800, 64, { fill: COL.panel, alpha: fa * (1 - seg(t, 9.8, 10.2)) });
+    code("(X|Z) % 9 > 2   →   floor", 610, 880, { size: 34, color: COL.yellow, alpha: fa * (1 - seg(t, 9.8, 10.2)) });
+    if (t > 10) {
+        const pa = seg(t, 10, 10.5);
+        outlineCell(v, 7, 7, COL.pink, pa);
+        const [sx, sy] = toScreen(v, 7.5, 7.5);
+        g.save();
+        g.globalAlpha = pa;
+        g.beginPath();
+        g.arc(sx, sy, 12, 0, TAU);
+        g.fillStyle = COL.pink;
+        g.fill();
+        g.restore();
+        panel(sx + 36, sy - 26, 190, 48, { fill: "#0e0f13ee", alpha: pa, r: 10 });
+        txt("start (7,7)", sx + 50, sy + 8, { size: 26, weight: 800, color: COL.pink, alpha: pa });
+    }
+});
+
+// zoom out
+scene(16, [
+    [.3, 5.8, "Zoom out. OR and % 9 fight each other, and the level comes out like this."],
+    [6, 11.8, "Long halls and big plazas held up by pillars, with rooms off to the side."],
+    [12, 15.8, "Because OR mixes the bits of both coordinates, it never quite repeats."],
+], t => {
+    background();
+    chapter("01", "The world", t);
+    const z = ease(seg(t, .3, 5));
+    const v = { x: 100, y: 140, w: 1720, h: 760 };
+    v.s = lerp(62, 8, z);
+    v.cx = lerp(13.39, 107.5, z) + seg(t, 6, 15.8) * 40;
+    v.cz = lerp(5.65, 47.5, z);
+    drawMap(v, { numbers: 1 - z, numMode: "mod" });
+    const [sx, sy] = toScreen(v, 7.5, 7.5);
+    g.save();
+    g.beginPath();
+    g.arc(sx, sy, lerp(12, 7, z), 0, TAU);
+    g.fillStyle = COL.pink;
+    g.fill();
+    g.restore();
+});
+
+// negative coordinates
+scene(18, [
+    [.3, 5.8, "What's left of 0 and above 0? Negative numbers keep a sign bit, and OR keeps it too."],
+    [6, 11.8, "-3 | 5 is -3, and -3 % 9 is still -3. That's not > 2, so it's a wall. All of it."],
+    [12, 17.8, "So the world has a solid edge. Every ray you fire is guaranteed to hit something."],
+], t => {
+    background();
+    chapter("01", "The world", t);
+    const v = { x: 100, y: 140, w: 1720, h: 760, s: 34, cx: 0, cz: 0 };
+    drawMap(v, { wallAlpha: 1 });
+    // the axes
+    const [ox, oy] = toScreen(v, 0, 0);
+    g.save();
+    g.strokeStyle = COL.yellow;
+    g.lineWidth = 3;
+    g.globalAlpha = seg(t, .5, 1);
+    g.beginPath();
+    g.moveTo(v.x, oy);
+    g.lineTo(v.x + v.w, oy);
+    g.moveTo(ox, v.y);
+    g.lineTo(ox, v.y + v.h);
+    g.stroke();
+    g.restore();
+    txt("X = 0", ox + 10, v.y + 30, { size: 24, weight: 800, color: COL.yellow, alpha: seg(t, .5, 1), font: MONO });
+    txt("Z = 0", v.x + 16, oy - 12, { size: 24, weight: 800, color: COL.yellow, alpha: seg(t, .5, 1), font: MONO });
+    const ea = seg(t, 6, 6.5);
+    if (ea > 0) {
+        panel(1180, 560, 600, 300, { fill: "#11131af0", stroke: "#2c303c", alpha: ea });
+        code("X = -3   ...11111101", 1210, 615, { size: 28, color: COL.cyan, alpha: ea });
+        code("Z =  5   ...00000101", 1210, 660, { size: 28, color: COL.pink, alpha: ea * seg(t, 6.6, 7) });
+        code("X|Z = -3 ...11111101", 1210, 705, { size: 28, color: COL.yellow, alpha: ea * seg(t, 7.4, 7.8) });
+        code("-3 % 9 = -3", 1210, 765, { size: 28, color: COL.text, alpha: ea * seg(t, 8.4, 8.8) });
+        code("-3 > 2 ?  no → wall", 1210, 815, { size: 28, color: COL.red, alpha: ea * seg(t, 9.4, 9.8) });
+    }
+    if (t > 12) {
+        // a ray fired into the corner always stops
+        const D = headingTo(-1, -.7);
+        const pts = march(5.5, 4.5, D);
+        const n = Math.floor(lerp(1, pts.length, seg(t, 12.3, 15)));
+        clipMap(v);
+        const [px, py] = toScreen(v, 5.5, 4.5);
+        g.strokeStyle = COL.green;
+        g.lineWidth = 4;
+        g.beginPath();
+        g.moveTo(px, py);
+        const last = pts[n - 1];
+        const [lx, ly] = toScreen(v, last.rx, last.rz);
+        g.lineTo(lx, ly);
+        g.stroke();
+        g.beginPath();
+        g.arc(px, py, 10, 0, TAU);
+        g.fillStyle = COL.pink;
+        g.fill();
+        if (n === pts.length) {
+            g.beginPath();
+            g.arc(lx, ly, 10, 0, TAU);
+            g.fillStyle = COL.red;
+            g.fill();
+        }
+        g.restore();
+    }
+});
+
+// flood fill: Sierpinski vs this
+const FILL_N = 80;
+const FILL_OLD = floodFill(isOpenAnd, 7, 7, FILL_N);
+const FILL_NEW = floodFill(isOpen, 7, 7, FILL_N);
+const maxD = m => Math.max(...m.values());
+
+scene(20, [
+    [.3, 5.8, "Why this pattern? The original dweet used X & Z, a Sierpinski triangle. Watch what you can reach from the start."],
+    [6, 11.8, "In the Sierpinski world your room is sealed: 28 cells, and that's it."],
+    [12, 19.8, "Here, almost a thousand cells connect. That's what makes walls worth having: you can stop at them and still go places."],
+], t => {
+    background();
+    chapter("01", "The world", t);
+    const L = { x: 70, y: 150, w: 875, h: 690, s: 17, cx: 25.7, cz: 20.3 };
+    const Rv = { x: 975, y: 150, w: 875, h: 690, s: 17, cx: 25.7, cz: 20.3 };
+    const u = seg(t, 2, 10);
+    const dOld = lerp(0, maxD(FILL_OLD), u), dNew = lerp(0, maxD(FILL_NEW), seg(t, 2, 16));
+    drawMap(L, { rule: isOpenAnd, reach: FILL_OLD, reachD: dOld, label: "ORIGINAL:  X & Z" });
+    drawMap(Rv, { rule: isOpen, reach: FILL_NEW, reachD: dNew, label: "THIS ONE:  (X|Z) % 9 > 2" });
+    for (const [v, m, d] of [[L, FILL_OLD, dOld], [Rv, FILL_NEW, dNew]]) {
+        const [sx, sy] = toScreen(v, 7.5, 7.5);
+        g.beginPath();
+        g.arc(sx, sy, 8, 0, TAU);
+        g.fillStyle = COL.pink;
+        g.fill();
+        let n = 0;
+        for (const x of m.values()) if (x <= d) n++;
+        panel(v.x + v.w - 330, v.y + v.h - 90, 310, 70, { fill: "#11131ae8" });
+        txt(`${n} cells`, v.x + v.w - 175, v.y + v.h - 42, { size: 34, weight: 800, align: "center", color: COL.green, font: MONO });
+    }
+});
+
+// in normal code
+scene(16, [
+    [.3, 5.8, "In the dweet, the rule hides inside a function called W. Here are the matching pieces."],
+    [6, 11.8, "| also drops the fractions, so X = 7.8 counts as 7. No Math.floor needed."],
+    [12, 15.8, "Three lines of normal code. In the dweet, just | and %9>2."],
+], t => {
+    background();
+    chapter("01", "The world", t);
+    explain(t, {
+        mini: ["W=D=>(X-R*S(D)|Z+R*C(D))%9>2"],
+        norm: ["function isOpen(x, z) {", "    return (x | z) % 9 > 2;", "}"],
+        my: 300, normAt: 1, miniSize: 48, normSize: 42,
+        pairs: [
+            { m: [0, "X-R*S(D)"], n: [1, "x"], color: COL.cyan, at: 1.6 },
+            { m: [0, "|"], n: [1, "|"], color: COL.yellow, at: 2.4 },
+            { m: [0, "Z+R*C(D)"], n: [1, "z"], color: COL.pink, at: 3.2 },
+            { m: [0, "%9>2"], n: [1, "% 9 > 2"], color: COL.green, at: 4 },
+        ],
+    });
+    const fa = seg(t, 6, 6.5) * (1 - seg(t, 11.6, 12));
+    if (fa > 0) {
+        panel(560, 740, 800, 120, { fill: COL.panel, alpha: fa });
+        code("7.8 | 0  =  7", 620, 790, { size: 36, color: COL.yellow, alpha: fa });
+        code("(the x and z of a point mid-ray)", 620, 835, { size: 24, color: COL.dim, alpha: fa });
+    }
+});
+
+// 02 rays -----------------------------------------------------------------
+
+const RAY_P = { X: 7, Z: 7 };
+const RAY_D = headingTo(3.5, 1.5);
+const RAY_PTS = march(RAY_P.X, RAY_P.Z, RAY_D);
+const RAY_VIEW = { x: 70, y: 140, w: 940, h: 720, s: 150, cx: 8.4, cz: 7.55 };
+// When sample i shows up: the first six slowly, the rest quickly.
+const rayShown = t => {
+    if (t < 1) return 0;
+    if (t < 10) return Math.min(6, 1 + Math.floor((t - 1) / 1.5));
+    return Math.min(RAY_PTS.length, 6 + Math.floor((t - 10) / 3 * (RAY_PTS.length - 6)));
+};
+
+function drawRay(v, n, o = {}) {
+    clipMap(v);
+    const [px, py] = toScreen(v, RAY_P.X, RAY_P.Z);
+    const last = RAY_PTS[Math.max(0, n - 1)];
+    if (n > 0) {
+        const [lx, ly] = toScreen(v, last.rx, last.rz);
+        g.strokeStyle = "rgba(126,224,129,.7)";
+        g.lineWidth = 4;
+        g.beginPath();
+        g.moveTo(px, py);
+        g.lineTo(lx, ly);
+        g.stroke();
+    }
+    for (let i = 0; i < n; i++) {
+        const p = RAY_PTS[i];
+        const [sx, sy] = toScreen(v, p.rx, p.rz);
+        g.beginPath();
+        g.arc(sx, sy, i === n - 1 ? 9 : 6, 0, TAU);
+        g.fillStyle = p.open ? (i === n - 1 ? COL.green : "#3d8b40") : COL.red;
+        g.fill();
+        if (i === n - 1) {
+            g.lineWidth = 3;
+            g.strokeStyle = "#111";
+            g.stroke();
+        }
+    }
+    g.restore();
+    drawPlayer(v, RAY_P.X, RAY_P.Z, null, { r: 14 });
+}
+
+scene(20, [
+    [.3, 5.8, "To see, the dweet fires rays. Here's one ray, leaving you at (7,7)."],
+    [6, 11.8, "It hops forward 0.1 at a time and asks the world rule at each spot: floor or wall?"],
+    [12, 19.8, "The first time the answer is wall, it stops. R, the distance hopped, is how far away the wall is."],
+], t => {
+    background();
+    chapter("02", "Rays", t);
+    const v = RAY_VIEW;
+    drawMap(v, { label: "BIRD'S EYE" });
+    const n = rayShown(t);
+    drawRay(v, n);
+    const p = RAY_PTS[Math.max(0, n - 1)];
+    const px = 1070, py = 140;
+    panel(px, py, 780, 720, { fill: COL.panel });
+    txt("THIS SPOT", px + 40, py + 60, { size: 22, weight: 800, color: COL.dim, spacing: 3 });
+    if (n > 0) {
+        readout("R", fmt(p.R, 1), px + 40, py + 130, COL.yellow, { gap: 190 });
+        readout("x", fmt(p.rx, 3), px + 40, py + 190, COL.cyan, { gap: 190 });
+        readout("z", fmt(p.rz, 3), px + 40, py + 250, COL.pink, { gap: 190 });
+        readout("x|z", `${Math.trunc(p.rx)}|${Math.trunc(p.rz)} = ${p.or}`, px + 40, py + 330, COL.text, { gap: 190 });
+        readout("% 9", p.m, px + 40, py + 390, COL.text, { gap: 190 });
+        const verdict = p.open ? "> 2: floor, keep going" : "≤ 2: WALL, stop";
+        code(verdict, px + 40, py + 470, { size: 34, color: p.open ? COL.green : COL.red });
+        code(`samples so far: ${n}`, px + 40, py + 560, { size: 26, color: COL.dim });
+        if (!p.open) {
+            panel(px + 40, py + 600, 700, 80, { fill: "#3a2026" });
+            code(`wall is ${fmt(p.R, 1)} away`, px + 80, py + 653, { size: 34, color: COL.yellow });
+        }
+    }
+});
+
+scene(18, [
+    [.3, 5.8, "The asking is done by W. You give it an angle D, it looks R steps along that angle."],
+    [6, 11.8, "S and C are dwitter's Math.sin and Math.cos. -sin and cos turn an angle into a direction."],
+    [12, 17.8, "Notice W never takes R as an input. It just reads whatever R holds right now. Remember that."],
+], t => {
+    background();
+    chapter("02", "Rays", t);
+    explain(t, {
+        mini: ["W=D=>(X-R*S(D)|Z+R*C(D))%9>2"],
+        norm: ["function openAhead(angle, dist) {", "    return isOpen(X - dist * Math.sin(angle),", "                  Z + dist * Math.cos(angle));", "}"],
+        my: 260, normAt: 1, miniSize: 46, normSize: 36,
+        pairs: [
+            { m: [0, "D", 2], n: [0, "angle"], color: COL.purple, at: 1.4 },
+            { m: [0, "R"], n: [0, "dist"], color: COL.yellow, at: 2.2 },
+            { m: [0, "X-R*S(D)"], n: [1, "X - dist * Math.sin(angle)"], color: COL.cyan, at: 6.2 },
+            { m: [0, "Z+R*C(D)"], n: [2, "Z + dist * Math.cos(angle)"], color: COL.pink, at: 7 },
+            { m: [0, "%9>2"], n: [1, "isOpen"], color: COL.green, at: 8 },
+        ],
+    });
+    const ra = seg(t, 12, 12.6);
+    if (ra > 0) {
+        panel(460, 770, 1000, 90, { fill: "#3a3220", alpha: ra });
+        txt("W has no R parameter: it uses the global R", 960, 828, { size: 32, weight: 700, align: "center", color: COL.yellow, alpha: ra });
+    }
+});
+
+scene(20, [
+    [.3, 5.8, "And here's the loop that drives it. The whole for statement has an empty body: the update slot does everything."],
+    [6, 12.8, "If W says floor, R grows by 0.1. If W says wall, it draws this column and j-- moves to the next."],
+    [13, 19.8, "So one loop is two loops: marching along a ray, and stepping across the screen."],
+], t => {
+    background();
+    chapter("02", "Rays", t);
+    explain(t, {
+        mini: ["for( ... ;j;", "    R=W(T+j/w)", "        ?R+.1", "        :!x.fillRect(j--,...))"],
+        norm: ["for (let col = w; col > 0; col--) {", "    let dist = 1;", "    while (openAhead(T + col / w, dist))", "        dist += 0.1;", "    ctx.fillRect(col, ...);", "}"],
+        my: 220, normAt: 1, miniSize: 36, normSize: 32,
+        pairs: [
+            { m: [0, "j"], n: [0, "col > 0"], color: COL.purple, at: 1.6 },
+            { m: [1, "W(T+j/w)"], n: [2, "openAhead(T + col / w, dist)"], color: COL.green, at: 6.2 },
+            { m: [2, "R+.1"], n: [3, "dist += 0.1"], color: COL.yellow, at: 7.2 },
+            { m: [3, "x.fillRect"], n: [4, "ctx.fillRect"], color: COL.cyan, at: 8.4 },
+            { m: [3, "j--"], n: [0, "col--"], color: COL.pink, at: 9.4 },
+        ],
+    });
+});
+
+// R resets itself: the trick that was too quick last time, now step by step.
+scene(30, [
+    [.3, 5.8, "Something's missing. Each ray must start again at distance 1, but the dweet never writes R=1. How?"],
+    [6, 11.8, "Look at what the drawing branch stores into R: !x.fillRect(...). fillRect returns nothing: undefined."],
+    [12, 17.8, "!undefined is true. So after every wall, R becomes true."],
+    [18, 23.8, "And in arithmetic, true counts as 1. The next ray's first look is at 1, then true + .1 = 1.1, 1.2..."],
+    [24, 29.8, "The reset is a free side effect of drawing. And this true stays in R after the frame ends."],
+], t => {
+    background();
+    chapter("02", "Rays", t);
+    code("R = W(T+j/w) ? R+.1 : !x.fillRect(j--, ...)", 960 - 43 * charW(40) / 2, 230, { size: 40, marks: t > 6 ? [[22, 43, tint(COL.yellow, .3 * seg(t, 6, 6.5))]] : [] });
+    const steps = [
+        [6.5, "x.fillRect(...)", "undefined", COL.dim, "draws the slice, returns nothing"],
+        [12.3, "!undefined", "true", COL.green, "not-nothing is true"],
+        [14.5, "R = true", "", COL.green, ""],
+        [18.3, "X - R*S(D)", "X - 1*S(D)", COL.cyan, "true acts as 1: first look at distance 1"],
+        [20.5, "R + .1", "1.1", COL.yellow, "then 1.2, 1.3, ... the march goes on"],
+    ];
+    steps.forEach(([at, a, b, c, note], k) => {
+        const sa = seg(t, at, at + .6);
+        const y = 360 + k * 98;
+        panel(260, y - 58, 1400, 84, { fill: COL.panel, alpha: sa });
+        code(a, 300, y, { size: 36, color: COL.text, alpha: sa });
+        if (b) {
+            txt("→", 760, y - 2, { size: 40, color: COL.dim, alpha: sa });
+            code(b, 830, y, { size: 36, color: c, alpha: sa * seg(t, at + .5, at + 1) });
+        }
+        txt(note, 1630, y - 6, { size: 24, align: "right", color: COL.dim, alpha: sa * seg(t, at + .8, at + 1.3) });
+    });
+    // a value box that follows R through one hit
+    const va = seg(t, 6, 6.6);
+    const vals = [[6, "4.3"], [9, "undefined"], [12.3, "true"], [18.3, "1"], [20.5, "1.1"], [22, "1.2"], [23, "1.3"]];
+    let cur = vals[0][1];
+    for (const [at, s] of vals) if (t >= at) cur = s;
+    panel(1500, 120, 340, 80, { fill: COL.panel2, alpha: va });
+    code("R:", 1525, 173, { size: 30, color: COL.dim, alpha: va });
+    code(cur, 1590, 173, { size: 34, color: COL.yellow, alpha: va });
+});
+
+scene(16, [
+    [.3, 5.8, "One more corner: on the very first frame, R is still dwitter's R(), a color-making function."],
+    [6, 10.8, "X - (a function)*S(D) is NaN. NaN|NaN is 0. 0 % 9 is 0: a wall, at distance NaN."],
+    [11, 15.8, "fillRect with NaN draws nothing, R becomes true, and every ray after that is normal. One column, lost once."],
+], t => {
+    background();
+    chapter("02", "Rays", t);
+    const rows = [
+        [.6, "R", "function R(r,g,b,a)", COL.purple],
+        [6.2, "X - R*S(D)", "NaN", COL.red],
+        [7.4, "NaN | NaN", "0", COL.text],
+        [8.6, "0 % 9 > 2", "false  (wall!)", COL.red],
+        [11.2, "x.fillRect(1927, NaN, ...)", "nothing drawn", COL.dim],
+        [12.6, "R = !undefined", "true", COL.green],
+    ];
+    rows.forEach(([at, a, b, c], k) => {
+        const ra = seg(t, at, at + .6);
+        const y = 240 + k * 100;
+        panel(260, y - 60, 1400, 86, { fill: COL.panel, alpha: ra });
+        code(a, 300, y, { size: 36, alpha: ra });
+        txt("→", 900, y - 2, { size: 40, color: COL.dim, alpha: ra });
+        code(b, 970, y, { size: 36, color: c, alpha: ra * seg(t, at + .4, at + .9) });
+    });
+});
+
+// overshoot
+scene(14, [
+    [.3, 6.8, "Hops of 0.1 can land up to 0.1 inside the wall before noticing. The wall reads a hair too far away."],
+    [7, 13.8, "Up close that's a few pixels; far away nobody can tell. Smaller hops would be sharper and slower."],
+], t => {
+    background();
+    chapter("02", "Rays", t);
+    const last = RAY_PTS[RAY_PTS.length - 1];
+    const z = ease(seg(t, .3, 3));
+    const v = { x: 160, y: 140, w: 1600, h: 720, s: lerp(150, 900, z), cx: lerp(8.4, last.rx - .1, z), cz: lerp(7.55, last.rz - .05, z) };
+    drawMap(v, {});
+    drawRay(v, RAY_PTS.length);
+    const prev = RAY_PTS[RAY_PTS.length - 2];
+    const a = seg(t, 3.2, 3.8);
+    if (a > 0) {
+        const [sx, sy] = toScreen(v, last.rx, last.rz);
+        const [qx, qy] = toScreen(v, prev.rx, prev.rz);
+        txt(`R = ${fmt(prev.R, 1)}: floor`, qx - 40, qy + 60, { size: 30, weight: 800, align: "right", color: COL.green, alpha: a });
+        txt(`R = ${fmt(last.R, 1)}: wall`, sx + 30, sy + 60, { size: 30, weight: 800, color: COL.red, alpha: a });
+        txt("the true edge is somewhere between", 960, 880 - 30, { size: 26, align: "center", color: COL.dim, alpha: seg(t, 4.5, 5) });
+    }
+});
+
+// one ray per column
+const COL_T = 7.15;
+scene(22, [
+    [.3, 5.8, "That's one ray. The dweet fires one for every column of the screen: j from 1927 down to 1."],
+    [6, 11.8, "Column j's ray leaves at angle T + j/w. j/w goes from 1 down to 0: a fan exactly 1 radian (57°) wide."],
+    [12, 21.8, "j counts down, so the screen fills from right to left. Bird's eye and canvas, live."],
+], t => {
+    background();
+    chapter("02", "Rays", t);
+    const sweep = clamp(seg(t, 3, 19));
+    const stopJ = Math.round(lerp(DW, 0, sweep));
+    const st = { X: 7, Z: 7, T: COL_T };
+    const { v, w } = splitScene(st, { s: 70, cx: 9, cz: 8.2, stopJ, cone: true });
+    const j = Math.max(1, stopJ + 1);
+    clipMap(v);
+    const [sx, sy] = toScreen(v, 7, 7);
+    const R = HITS[Math.min(DW, j)] || 1;
+    const D = COL_T + j / w;
+    g.strokeStyle = COL.yellow;
+    g.lineWidth = 4;
+    g.beginPath();
+    g.moveTo(sx, sy);
+    g.lineTo(sx + dirX(D) * R * v.s, sy + dirZ(D) * R * v.s);
+    g.stroke();
+    g.restore();
+    const y = INFO_Y;
+    panel(SPLIT_CANVAS.x, y, SPLIT_CANVAS.w, INFO_H, { fill: COL.panel });
+    readout("j", String(Math.min(DW, j)), SPLIT_CANVAS.x + 40, y + 60, COL.yellow, { gap: 120 });
+    readout("j/w", fmt(Math.min(DW, j) / w, 3), SPLIT_CANVAS.x + 40, y + 115, COL.text, { gap: 120 });
+    readout("angle", `T + ${fmt(Math.min(DW, j) / w, 3)}`, SPLIT_CANVAS.x + 420, y + 60, COL.purple, { gap: 130 });
+    readout("R", fmt(R, 1), SPLIT_CANVAS.x + 420, y + 115, COL.green, { gap: 130 });
+    // the column being drawn, on the canvas
+    const cx = SPLIT_CANVAS.x + Math.min(DW, j) / DW * SPLIT_CANVAS.w;
+    g.save();
+    g.fillStyle = COL.yellow;
+    g.globalAlpha = .9;
+    g.fillRect(cx - 1.5, SPLIT_CANVAS.y, 3, SPLIT_CANVAS.w * 1080 / DW);
+    g.restore();
+});
+
+scene(14, [
+    [.3, 6.8, "Written out, the frame is a loop over columns with the march inside it."],
+    [7, 13.8, "The dweet squeezes both into the single for(...) you saw, plus W."],
+], t => {
+    background();
+    chapter("02", "Rays", t);
+    codeBlock(NORMAL.slice(8, 13), 300, 190, { size: 28, lh: 40, alpha: seg(t, .2, .8) });
+    codeBlock(NORMAL.slice(26), 300, 440, { size: 28, lh: 40, alpha: seg(t, .8, 1.4), focus: [0, 2, 3, 4, 5, 6, 9, 10] });
+});
+
+// 03 drawing -------------------------------------------------------------
+
+// setup: w=j=c.width|=t?onkeydown=...:X=Z=T=7
+scene(24, [
+    [.3, 5.8, "Before drawing, setup. It's the first part of the for(...), and it runs every frame."],
+    [6, 11.8, "Assignments chain right to left: X=Z=T=7 on frame 0 (t is 0), the key handler on every other frame."],
+    [12, 17.8, "On frame 0 that 7 lands in c.width |= 7. 1920 OR 7 is 1927, so w = 1927 forever after."],
+    [18, 23.8, "Later frames OR in a function, which counts as 0. The width stays 1927, but setting it wipes the canvas: a free clear."],
+], t => {
+    background();
+    chapter("03", "Drawing", t);
+    const line = "w=j=c.width|=t?onkeydown=...:X=Z=T=7";
+    const size = 52, cw = charW(size), x0 = 960 - line.length * cw / 2, y0 = 240;
+    code(line, x0, y0, { size, alpha: seg(t, 0, .5) });
+    const hi = line.indexOf("onkeydown=..."), lo = line.indexOf("X=Z=T=7");
+    const spans = [
+        [0, line.length, COL.dim, "w = ..."],
+        [2, line.length, COL.purple, "j = ..."],
+        [4, line.length, COL.cyan, "c.width |= ..."],
+        [13, line.length, COL.yellow, "t ? ... : ..."],
+        [hi, hi + 13, COL.green, "frames 1, 2, 3...: the key handler"],
+        [lo, line.length, COL.pink, "frame 0: X=Z=T=7, value 7"],
+    ];
+    spans.forEach(([a, b, c, lab], k) => {
+        const p = seg(t, 1 + k * .7, 1.5 + k * .7) * (1 - seg(t, 11.6, 12));
+        const yy = y0 + 44 + k * 36;
+        g.save();
+        g.globalAlpha = p;
+        g.strokeStyle = c;
+        g.lineWidth = 4;
+        g.beginPath();
+        g.moveTo(x0 + a * cw + 4, yy - 16);
+        g.lineTo(x0 + a * cw + 4, yy);
+        g.lineTo(x0 + b * cw - 4, yy);
+        g.lineTo(x0 + b * cw - 4, yy - 16);
+        g.stroke();
+        g.restore();
+        const right = k < 4 || k === 5;
+        txt(lab, right ? x0 + b * cw + 20 : x0 + a * cw, right ? yy + 8 : yy + 34, { size: 24, color: c, alpha: p, font: MONO });
+    });
+    // frame 0: binary OR
+    const ba = seg(t, 12, 12.5) * (1 - seg(t, 17.6, 18));
+    const rows = [["1920", 1920, COL.text], ["|   7", 7, COL.pink], ["= 1927", 1927, COL.green]];
+    rows.forEach(([lab, n, c], k) => {
+        const yy = 450 + k * 80;
+        const a = ba * seg(t, 12.3 + k * .8, 12.8 + k * .8);
+        code(lab.padStart(6), 420, yy + 40, { size: 40, color: c, alpha: a });
+        bitRow(n, 11, 640, yy, k === 1 ? COL.pink : k === 2 ? COL.green : "#5a6070", { alpha: a, cell: 56 });
+    });
+    // later frames
+    const la = seg(t, 18, 18.5);
+    if (la > 0) {
+        const lines = [["c.width |= (the onkeydown function)", COL.text], ["1927 | NaN  →  1927 | 0  =  1927", COL.yellow], ["setting width clears the canvas", COL.green]];
+        lines.forEach(([l, c], k) => code(l, 400, 480 + k * 80, { size: 40, color: c, alpha: la * seg(t, 18.3 + k * 1.2, 18.8 + k * 1.2) }));
+    }
+});
+
+// build it up: four versions of the same fillRect, live
+const WALK_BUILD = simulate({ X: 7, Z: 7, T: 6.4 }, [{ look: 8.2, n: 500 }, { look: 6.6, n: 500 }, { wait: 40 }]);
+const BUILD = [
+    { mode: "depth", mini: "fillRect(j, 1080 - R*60, 1, R*60)", norm: "a bar as tall as the distance", cap: ["Draw one slice per ray. First try: make each slice as tall as the distance R.", "Far walls give tall bars. That's a depth chart, and it's backwards."] },
+    { mode: "height", mini: "fillRect(j--, 0, 1, w/R)", norm: "height = w / dist", cap: ["Flip it: height w/R. Twice as far, half as tall. Near walls are tall now.", "That's perspective. It's 3D already, just hanging from the top."] },
+    { mode: "center", mini: "fillRect(j--, 540-1e3/R, 1, w/R)", norm: "top = 540 - 1000 / dist", cap: ["Push each slice down so its middle sits on the horizon, row 540.", "The top is 540 minus about half the height. Using 1000 for half of 1927 saves a character."] },
+    { mode: "final", mini: "fillRect(j--, 540-1e3/R, 2/R, w/R)", norm: "width = 2 / dist", cap: ["Last: make the slice 2/R wide. Near slices overlap into solid black.", "Far slices are thinner than a pixel, so the browser blends them grey. Free fog."] },
+];
+BUILD.forEach((b, k) => {
+    scene(14, [[.3, 6.8, b.cap[0]], [7, 13.8, b.cap[1]]], t => {
+        background();
+        chapter("03", "Drawing", t);
+        const st = atFrame(WALK_BUILD, (k * 14 + t) * FPS * (WALK_BUILD.length / FPS) / 56);
+        const stopJ = Math.round(lerp(DW, 0, clamp(seg(t, .3, 3.5))));
+        splitScene(st, { s: 70, mode: b.mode, stopJ, cone: true });
+        const y = INFO_Y;
+        panel(SPLIT_CANVAS.x, y, SPLIT_CANVAS.w, INFO_H, { fill: COL.panel });
+        txt(`STEP ${k + 1} OF 4`, SPLIT_CANVAS.x + 40, y + 46, { size: 20, weight: 800, color: COL.yellow, spacing: 3 });
+        code(b.mini, SPLIT_CANVAS.x + 40, y + 100, { size: 30, color: COL.text });
+        code("// " + b.norm, SPLIT_CANVAS.x + 40, y + 148, { size: 26, color: COL.dim });
+    });
+});
+
+// similar triangles
+scene(20, [
+    [.3, 6.8, "Why w/R? Side view: your eye, the screen, and a wall. The wall's image on the screen shrinks as the wall moves away."],
+    [7, 13.8, "Similar triangles: image height = wall height × screen distance / R. Everything but R is a constant, so: something / R."],
+    [14, 19.8, "The dweet picks w for that something: at R = 1 a wall is 1927 px tall, already taller than the 1080 px screen."],
+], t => {
+    background();
+    chapter("03", "Drawing", t);
+    const ex = 220, ey = 520;
+    const R = lerp(2.2, 7, (Math.sin(t * .7) + 1) / 2);
+    const unit = 150;
+    const wallX = ex + R * unit, scrX = ex + unit;
+    const wallH = 1.6 * unit;
+    g.save();
+    // the floor line
+    g.strokeStyle = "#2c303c";
+    g.lineWidth = 2;
+    g.beginPath();
+    g.moveTo(140, ey);
+    g.lineTo(1300, ey);
+    g.stroke();
+    // the wall
+    g.fillStyle = COL.wall;
+    g.fillRect(wallX, ey - wallH / 2, 26, wallH);
+    g.strokeStyle = "#565c6e";
+    g.strokeRect(wallX, ey - wallH / 2, 26, wallH);
+    // the screen
+    g.strokeStyle = COL.cyan;
+    g.lineWidth = 5;
+    g.beginPath();
+    g.moveTo(scrX, ey - 250);
+    g.lineTo(scrX, ey + 250);
+    g.stroke();
+    // sight lines
+    g.strokeStyle = COL.yellow;
+    g.lineWidth = 2.5;
+    g.setLineDash([8, 7]);
+    g.beginPath();
+    g.moveTo(ex, ey);
+    g.lineTo(wallX, ey - wallH / 2);
+    g.moveTo(ex, ey);
+    g.lineTo(wallX, ey + wallH / 2);
+    g.stroke();
+    g.setLineDash([]);
+    // the image on the screen
+    const ih = wallH / R;
+    g.strokeStyle = COL.pink;
+    g.lineWidth = 12;
+    g.beginPath();
+    g.moveTo(scrX, ey - ih / 2);
+    g.lineTo(scrX, ey + ih / 2);
+    g.stroke();
+    g.restore();
+    g.beginPath();
+    g.arc(ex, ey, 14, 0, TAU);
+    g.fillStyle = COL.pink;
+    g.fill();
+    txt("eye", ex, ey + 50, { size: 24, align: "center", color: COL.dim });
+    txt("screen", scrX, ey - 270, { size: 24, align: "center", color: COL.cyan });
+    txt("wall", wallX + 13, ey - wallH / 2 - 20, { size: 24, align: "center", color: COL.text });
+    code(`R = ${fmt(R, 2)}`, (ex + wallX) / 2 - 60, ey + 110, { size: 30, color: COL.yellow });
+    code(`image = ${fmt(1927 / R, 0)} px`, scrX + 30, ey - 290, { size: 26, color: COL.pink });
+    // the 1/R curve
+    const gx = 1340, gy = 210, gw = 470, gh = 560;
+    panel(gx - 20, gy - 40, gw + 50, gh + 100, { fill: COL.panel });
+    txt("height  w / R", gx, gy - 6, { size: 22, weight: 800, color: COL.pink, font: MONO });
+    g.save();
+    g.strokeStyle = "#3a3e4b";
+    g.lineWidth = 2;
+    g.beginPath();
+    g.moveTo(gx, gy + 10);
+    g.lineTo(gx, gy + gh);
+    g.lineTo(gx + gw, gy + gh);
+    g.stroke();
+    const hy = v => gy + gh - Math.min(v, 2000) / 2000 * (gh - 20);
+    g.strokeStyle = COL.dim;
+    g.setLineDash([6, 6]);
+    g.beginPath();
+    g.moveTo(gx, hy(1080));
+    g.lineTo(gx + gw, hy(1080));
+    g.stroke();
+    g.setLineDash([]);
+    g.strokeStyle = COL.pink;
+    g.lineWidth = 4;
+    g.beginPath();
+    for (let i = 0; i <= 200; i++) {
+        const r = 1 + i / 200 * 9;
+        const px = gx + (r - 1) / 9 * gw, py = hy(1927 / r);
+        if (i) g.lineTo(px, py);
+        else g.moveTo(px, py);
+    }
+    g.stroke();
+    g.restore();
+    const da = seg(t, 14, 14.5);
+    txt("1080 = screen height", gx + gw, hy(1080) - 10, { size: 20, align: "right", color: COL.dim });
+    const [qx, qy] = [gx + (R - 1) / 9 * gw, hy(1927 / R)];
+    g.beginPath();
+    g.arc(qx, qy, 9, 0, TAU);
+    g.fillStyle = COL.yellow;
+    g.fill();
+    txt("R = 1 → 1927", gx + 14, hy(1927) + 30, { size: 22, color: COL.yellow, alpha: da, font: MONO });
+    txt("R →", gx + gw, gy + gh + 34, { size: 22, align: "right", color: COL.dim, font: MONO });
+});
+
+// free fog
+scene(20, [
+    [.3, 6.8, "The fog, close up. Each slice is 2/R pixels wide. At R = 2 that's exactly one pixel, solid black."],
+    [7, 13.8, "At R = 8 it's a quarter of a pixel. The browser shades that pixel a quarter black: grey."],
+    [14, 19.8, "So distance fades walls out with no color code at all. It's antialiasing, used as fog."],
+], t => {
+    background();
+    chapter("03", "Drawing", t);
+    const Rs = [1, 2, 4, 8, 16];
+    Rs.forEach((R, k) => {
+        const a = seg(t, .5 + k * .8, 1 + k * .8);
+        const x = 220 + k * 320, y = 200;
+        const wpx = 2 / R;
+        // a magnified 6 x 1 pixel strip: each pixel is a 40 px square, shaded by its coverage
+        for (let p = 0; p < 6; p++) {
+            const cover = clamp(p === 0 ? wpx : wpx - p);
+            g.save();
+            g.globalAlpha = a;
+            g.fillStyle = `rgb(${255 - 255 * cover},${255 - 255 * cover},${255 - 255 * cover})`;
+            g.fillRect(x + (p % 3) * 52, y + Math.floor(p / 3) * 52, 48, 48);
+            g.restore();
+        }
+        code(`R = ${R}`, x, y + 160, { size: 32, color: COL.yellow, alpha: a });
+        code(`2/R = ${fmt(wpx, wpx < 1 ? 3 : 0)} px`, x, y + 205, { size: 26, color: COL.text, alpha: a });
+        const shade = Math.round(clamp(wpx) * 100);
+        code(`${shade}% black`, x, y + 245, { size: 26, color: COL.dim, alpha: a });
+    });
+    // a real strip of the canvas, magnified
+    const ma = seg(t, 14, 14.6);
+    if (ma > 0) {
+        dweet(7, 7, 7, { hits: HITS });
+        let jb = 2, best = 0;
+        for (let j = 2; j < DW - 2; j++) {
+            const d = Math.abs(1 / HITS[j] - 1 / HITS[j + 1]);
+            if (d > best && HITS[j] > 3 && HITS[j + 1] > 3) {
+                best = d;
+                jb = j;
+            }
+        }
+        g.save();
+        g.globalAlpha = ma;
+        g.imageSmoothingEnabled = false;
+        const sw = 60, sh = 22, sx = clamp(jb - 30, 0, DW - sw), sy = 540 - 1e3 / Math.max(HITS[jb], HITS[jb + 1]) + 10;
+        g.drawImage(dc, sx, sy, sw, sh, 220, 560, 1480, 1480 * sh / sw);
+        g.restore();
+        txt("the real canvas, 25× magnified: a nearer wall meets a farther, lighter one", 960, 560 + 1480 * 22 / 60 + 40, { size: 24, align: "center", color: COL.dim, alpha: ma });
+    }
+});
+
+scene(16, [
+    [.3, 6.8, "Written out, drawing is one line: x, top, width, height. All four come from j and R."],
+    [7, 15.8, "And j-- sits inside the call, so moving to the next column costs no separate statement."],
+], t => {
+    background();
+    chapter("03", "Drawing", t);
+    explain(t, {
+        mini: ["!x.fillRect(j--,540-1e3/R,2/R,w/R)"],
+        norm: ["ctx.fillRect(col,            // x", "             540 - 1000 / dist, // top", "             2 / dist,          // width", "             w / dist);         // height", "col--;"],
+        my: 250, normAt: 1, miniSize: 42, normSize: 32,
+        pairs: [
+            { m: [0, "j"], n: [0, "col"], color: COL.purple, at: 1.6 },
+            { m: [0, "540-1e3/R"], n: [1, "540 - 1000 / dist"], color: COL.cyan, at: 2.4 },
+            { m: [0, "2/R"], n: [2, "2 / dist"], color: COL.green, at: 3.2 },
+            { m: [0, "w/R"], n: [3, "w / dist"], color: COL.pink, at: 4 },
+            { m: [0, "--"], n: [4, "col--"], color: COL.yellow, at: 7.5 },
+        ],
+    });
+});
+
+// 04 mouse ----------------------------------------------------------------
+
+const MOUSE_P = { X: 10.5, Z: 14.5 };
+const mouseX = t => 640 + 260 * Math.sin(t * .45) + 120 * Math.sin(t * 1.1);
+
+function cursorStrip(ex, y, o = {}) {
+    const x0 = SPLIT_CANVAS.x, w = SPLIT_CANVAS.w;
+    panel(x0, y, w, INFO_H, { fill: COL.panel });
+    txt("YOUR SCREEN, 0 TO 1920 PX", x0 + 30, y + 38, { size: 18, weight: 800, color: COL.dim, spacing: 3 });
+    g.save();
+    g.fillStyle = "#2c303c";
+    g.fillRect(x0 + 30, y + 60, w - 60, 6);
+    for (let p = 0; p <= 1920; p += 90) {
+        const tx = x0 + 30 + p / 1920 * (w - 60);
+        g.fillRect(tx - 1, y + 52, 2, 22);
+    }
+    g.restore();
+    const cx = x0 + 30 + ex / 1920 * (w - 60);
+    cursorIcon(cx, y + 64, .9);
+    code(`e.x = ${String(Math.round(ex)).padStart(4)}`, x0 + 30, y + 145, { size: 30, color: COL.text });
+    code(`T = e.x/90 = ${fmt(ex / 90, 2)}`, x0 + 400, y + 145, { size: 30, color: COL.yellow });
+    if (o.note) txt(o.note, x0 + w - 30, y + 38, { size: 18, align: "right", color: COL.dim });
+}
+
+scene(22, [
+    [.3, 6.8, "T is the direction you face. The mouse handler sets it from the cursor: T = e.x / 90."],
+    [7, 13.8, "Move the cursor right and T grows, so the 1 radian fan swings around. Every ray moves with it."],
+    [14, 21.8, "Only the cursor's x matters. Up and down do nothing: there's no looking up in this world."],
+], t => {
+    background();
+    chapter("04", "Mouse", t);
+    const ex = mouseX(t);
+    splitScene({ ...MOUSE_P, T: ex / 90 }, { s: 46, cone: true });
+    cursorStrip(ex, INFO_Y, { note: "a tick every 90 px = 1 radian" });
+});
+
+scene(18, [
+    [.3, 6.8, "90 pixels per radian: a full turn is 565 pixels of mouse. A 1920 px screen spins you around 3.4 times."],
+    [7, 17.8, "And T starts at 7, set along with X and Z on frame 0. The original started with T = Math.tan, so every ray was NaN and the screen stayed black until you moved the mouse."],
+], t => {
+    background();
+    chapter("04", "Mouse", t);
+    const ta = seg(t, .3, .8) * (1 - seg(t, 6.6, 7));
+    if (ta > 0) {
+        const x0 = 160, w = 1600, y = 420;
+        g.save();
+        g.globalAlpha = ta;
+        g.fillStyle = "#2c303c";
+        g.fillRect(x0, y, w, 8);
+        for (let k = 0; k <= 3; k++) {
+            const tx = x0 + k * 565 / 1920 * w;
+            g.fillStyle = COL.yellow;
+            g.fillRect(tx - 2, y - 30, 4, 68);
+        }
+        g.restore();
+        for (let k = 0; k < 3; k++) txt(`turn ${k + 1}`, x0 + (k + .5) * 565 / 1920 * w, y - 46, { size: 26, align: "center", color: COL.yellow, alpha: ta, weight: 700 });
+        txt("0 px", x0, y + 70, { size: 22, color: COL.dim, alpha: ta });
+        txt("1920 px", x0 + w, y + 70, { size: 22, align: "right", color: COL.dim, alpha: ta });
+        code("2π × 90 = 565 px per turn", 960 - 25 * charW(36) / 2, 620, { size: 36, color: COL.text, alpha: ta });
+    }
+    const ba = seg(t, 7, 7.6);
+    if (ba > 0) {
+        dweet(NaN, NaN, NaN);
+        canvasView(120, 260, 820, "ORIGINAL, FRAME 0:  T = Math.tan", { alpha: ba });
+        dweet(7, 7, 7);
+        canvasView(980, 260, 820, "THIS ONE, FRAME 0:  X=Z=T=7", { alpha: ba * seg(t, 8.5, 9.1) });
+    }
+});
+
+scene(14, [
+    [.3, 6.8, "Written out, it's exactly what it looks like. The dweet just leaves out the braces."],
+    [7, 13.8, "One detail: the handler lives in the for loop's body slot, so it's re-assigned on every pass. Harmless, and it saves a ;."],
+], t => {
+    background();
+    chapter("04", "Mouse", t);
+    explain(t, {
+        mini: ["onmousemove=e=>T=e.x/90"],
+        norm: ["onmousemove = e => {", "    T = e.x / 90;", "};"],
+        my: 300, normAt: 1, miniSize: 52, normSize: 44,
+        pairs: [
+            { m: [0, "T"], n: [1, "T"], color: COL.yellow, at: 1.6 },
+            { m: [0, "e.x"], n: [1, "e.x"], color: COL.cyan, at: 2.3 },
+            { m: [0, "/90"], n: [1, "/ 90"], color: COL.pink, at: 3 },
+        ],
+    });
+});
+
+// 05 keys -----------------------------------------------------------------
+
+const KEYS = ["a", "s", "d", "w"];
+const KEYNAME = { a: "left", s: "back", d: "right", w: "forward" };
+
+scene(24, [
+    [.3, 6.8, "Now walking. A keydown hands you e.which, the key's code: a 65, s 83, d 68, w 87."],
+    [7, 14.8, "OR with 57 turns on every bit except the 2s and the 4s. Those two bits are the only ones a, s, d, w get to keep."],
+    [15, 23.8, "So the four keys become 121, 123, 125, 127: evenly spaced, 2 apart, in the order a, s, d, w."],
+], t => {
+    background();
+    chapter("05", "Keys", t);
+    const x0 = 230, y0 = 260, cell = 56;
+    txt("key", x0, y0 - 40, { size: 22, weight: 800, color: COL.dim, spacing: 2 });
+    txt("e.which", x0 + 110, y0 - 40, { size: 22, weight: 800, color: COL.dim, spacing: 2 });
+    txt("binary", x0 + 290, y0 - 40, { size: 22, weight: 800, color: COL.dim, spacing: 2 });
+    const showOr = seg(t, 7, 7.6);
+    txt("| 57", x0 + 780, y0 - 40, { size: 22, weight: 800, color: COL.yellow, spacing: 2, alpha: showOr });
+    txt("result", x0 + 1290, y0 - 40, { size: 22, weight: 800, color: COL.green, spacing: 2, alpha: seg(t, 15, 15.5) });
+    KEYS.forEach((k, r) => {
+        const a = seg(t, .8 + r * .9, 1.3 + r * .9);
+        const y = y0 + r * 120;
+        keycap(x0, y - 10, k.toUpperCase(), false, { size: 70, alpha: a });
+        code(String(KEYCODE[k]), x0 + 120, y + 42, { size: 40, color: COL.text, alpha: a });
+        bitRow(KEYCODE[k], 7, x0 + 290, y, "#5a6070", { alpha: a, cell });
+        const v = KEYCODE[k] | 57;
+        bitRow(v, 7, x0 + 780, y, COL.yellow, { alpha: showOr * seg(t, 8 + r * .5, 8.5 + r * .5), cell });
+        code(String(v), x0 + 1300, y + 42, { size: 44, color: COL.green, alpha: seg(t, 15.2 + r * .5, 15.7 + r * .5) });
+    });
+    // 57's own bits, and the two columns that survive
+    const ba = seg(t, 7, 7.6);
+    bitRow(57, 7, x0 + 780, y0 + 4 * 120 + 10, COL.yellow, { alpha: ba, cell });
+    code("57", x0 + 690, y0 + 4 * 120 + 52, { size: 36, color: COL.yellow, alpha: ba });
+    const ka = seg(t, 10, 10.6);
+    for (const bit of [4, 5]) {
+        g.save();
+        g.globalAlpha = ka;
+        g.strokeStyle = COL.pink;
+        g.lineWidth = 4;
+        rrect(x0 + 780 + bit * (cell + 8) - 6, y0 - 12, cell + 12, 4 * 120 + 4, 10);
+        g.stroke();
+        g.restore();
+    }
+    txt("the 4s and 2s: the only bits that differ", x0 + 780, y0 + 4 * 120 + 110, { size: 22, color: COL.pink, alpha: ka });
+});
+
+// the dial
+function keyDial(cx, cy, r, t, o = {}) {
+    g.save();
+    g.globalAlpha = o.alpha ?? 1;
+    g.strokeStyle = "#2c303c";
+    g.lineWidth = 3;
+    g.beginPath();
+    g.arc(cx, cy, r, 0, TAU);
+    g.stroke();
+    g.restore();
+    // facing: up
+    arrow(cx, cy, cx, cy - r * .5, { color: COL.dim, lw: 4, head: 14, alpha: o.alpha });
+    KEYS.forEach((k, i) => {
+        const ka = seg(t, (o.at ?? 0) + i * 1.2, (o.at ?? 0) + .6 + i * 1.2) * (o.alpha ?? 1);
+        if (ka <= 0) return;
+        const rel = mod(keyAngle(k), TAU) - .5;
+        const ex = cx + Math.sin(rel) * r, ey = cy - Math.cos(rel) * r;
+        arrow(cx, cy, ex, ey, { color: COL.yellow, lw: 6, head: 22, alpha: ka });
+        keycap(cx + Math.sin(rel) * (r + 60) - 30, cy - Math.cos(rel) * (r + 60) - 30, k.toUpperCase(), false, { size: 60, alpha: ka });
+    });
+    g.beginPath();
+    g.arc(cx, cy, 14, 0, TAU);
+    g.fillStyle = COL.pink;
+    g.fill();
+}
+
+scene(26, [
+    [.3, 6.8, "Then multiply by 527 and use it as an angle: D = T + (e.which|57)*527. Angles wrap around every 2π."],
+    [7, 14.8, "121 × 527 = 63767 radians. That's 10148 whole turns plus a bit. Only the bit matters."],
+    [15, 25.8, "The four leftovers land a quarter turn apart: forward, right, back and left. Exactly what WASD should do."],
+], t => {
+    background();
+    chapter("05", "Keys", t);
+    const px = 120, py = 200;
+    panel(px, py, 900, 640, { fill: COL.panel });
+    KEYS.forEach((k, i) => {
+        const a = seg(t, 1 + i * .8, 1.5 + i * .8);
+        const v = KEYCODE[k] | 57, big = v * 527;
+        const turns = Math.floor(big / TAU), rem = big - turns * TAU;
+        const y = py + 80 + i * 140;
+        keycap(px + 30, y - 40, k.toUpperCase(), false, { size: 60, alpha: a });
+        code(`${v} × 527 = ${big}`, px + 120, y, { size: 30, color: COL.text, alpha: a });
+        code(`= ${turns} turns + ${fmt(rem, 2)}`, px + 120, y + 48, { size: 30, color: COL.yellow, alpha: a * seg(t, 7.5 + i * .6, 8 + i * .6) });
+        code(`→ ${KEYNAME[k]}`, px + 680, y + 48, { size: 30, color: COL.green, alpha: a * seg(t, 15 + i * 1.2, 15.6 + i * 1.2) });
+    });
+    keyDial(1440, 540, 230, t, { at: 15, alpha: seg(t, 14.5, 15) });
+});
+
+scene(22, [
+    [.3, 6.8, "Why 527? Each step of 2 in the key code adds 1054 radians: 167 turns and three quarters."],
+    [7, 14.8, "Three quarters forward is one quarter back. So each key is a quarter turn from the last, within a degree."],
+    [15, 21.8, "And 127 × 527 leaves 0.51: w points at T + 0.5, the middle of the 1 radian fan the rays sweep. Forward means the middle of the screen."],
+], t => {
+    background();
+    chapter("05", "Keys", t);
+    const lines = [
+        [.6, "2 × 527 = 1054 rad", COL.text],
+        [2.2, "1054 / 2π = 167.75 turns", COL.text],
+        [7.2, "0.75 turn forward = 0.25 turn back", COL.yellow],
+        [9.2, "error: under 1°", COL.dim],
+        [15.2, "127 × 527 → 0.51 rad", COL.green],
+        [17.2, "rays: T + j/w, j/w from 0 to 1 → middle at T + 0.5", COL.green],
+    ];
+    lines.forEach(([at, s, c], k) => code(s, 300, 240 + k * 95, { size: 40, color: c, alpha: seg(t, at, at + .6) }));
+});
+
+const WALK_KEYS = simulate({ X: 6, Z: 13.5, T: faceT(1, 0) }, [
+    { wait: 15 },
+    { key: "w", n: 30 },
+    { wait: 10 },
+    { key: "a", n: 30 },
+    { wait: 10 },
+    { key: "s", n: 30 },
+    { wait: 10 },
+    { key: "d", n: 30 },
+    { wait: 10 },
+    { look: faceT(1, 0) + 1.2, n: 60 },
+    { key: "w", n: 40 },
+    { look: faceT(1, 0) - .3, n: 70 },
+    { key: "w", n: 40 },
+    { wait: 20 },
+]);
+
+scene(WALK_KEYS.length / FPS, [
+    [.3, 6.8, "Each keydown steps you 1/9 of a unit along D. Hold a key and the keyboard repeats it, so you glide."],
+    [7, WALK_KEYS.length / FPS - .2, "W, A, S, D, then mouse and W together. Bird's eye and canvas, live."],
+], t => {
+    background();
+    chapter("05", "Keys", t);
+    const st = atFrame(WALK_KEYS, t * FPS);
+    splitScene(st, { s: 50, cx: 9, cz: 13.5, cone: true });
+    const y = INFO_Y;
+    panel(SPLIT_CANVAS.x, y, SPLIT_CANVAS.w, INFO_H, { fill: COL.panel });
+    keycaps(SPLIT_CANVAS.x + 30, y + 12, st.key, 66);
+    code(`X = ${fmt(st.X, 2)}`, SPLIT_CANVAS.x + 330, y + 55, { size: 32, color: COL.cyan });
+    code(`Z = ${fmt(st.Z, 2)}`, SPLIT_CANVAS.x + 330, y + 103, { size: 32, color: COL.pink });
+    code(`T = ${fmt(st.T, 2)}`, SPLIT_CANVAS.x + 330, y + 151, { size: 32, color: COL.yellow });
+    if (st.key) code(`${KEYNAME[st.key]}`, SPLIT_CANVAS.x + 650, y + 103, { size: 32, color: COL.green });
+});
+
+scene(18, [
+    [.3, 6.8, "Written out: work out the angle, then step 1/9 of the way along it."],
+    [7, 17.8, "-sin and cos again, the same direction W uses for rays. Ignore the if for now: that's the last chapter."],
+], t => {
+    background();
+    chapter("05", "Keys", t);
+    explain(t, {
+        mini: ["onkeydown=e=>W(D=T+(e.which|57)*527)&&(X-=S(D)/9,Z+=C(D)/9)"],
+        norm: ["onkeydown = e => {", "    const angle = T + (e.which | 57) * 527;", "    if (openAhead(angle, 1)) {", "        X -= Math.sin(angle) / 9;", "        Z += Math.cos(angle) / 9;", "    }", "};"],
+        my: 250, normAt: 1, miniSize: 30, normSize: 34,
+        pairs: [
+            { m: [0, "D=T+(e.which|57)*527"], n: [1, "angle = T + (e.which | 57) * 527"], color: COL.purple, at: 1.6 },
+            { m: [0, "X-=S(D)/9"], n: [3, "X -= Math.sin(angle) / 9"], color: COL.cyan, at: 3 },
+            { m: [0, "Z+=C(D)/9"], n: [4, "Z += Math.cos(angle) / 9"], color: COL.pink, at: 4 },
+        ],
+    });
+});
+
+// 06 collision ------------------------------------------------------------
+
+scene(22, [
+    [.3, 6.8, "Collision is that W in front. a && b only runs b when a is true. So you only move if W says the way is open."],
+    [7, 14.8, "It's the same W the rays use. The world rule is written once and asked by both."],
+    [15, 21.8, "But W looks R ahead, and the key handler never sets R. So how far does it look?"],
+], t => {
+    background();
+    chapter("06", "Collision", t);
+    explain(t, {
+        mini: ["W(D=...)&&(X-=S(D)/9,Z+=C(D)/9)"],
+        norm: ["if (openAhead(angle, ???)) {", "    X -= Math.sin(angle) / 9;", "    Z += Math.cos(angle) / 9;", "}"],
+        my: 220, normAt: 1, miniSize: 44, normSize: 38,
+        pairs: [
+            { m: [0, "W(D=...)"], n: [0, "openAhead(angle, ???)"], color: COL.green, at: 1.6 },
+            { m: [0, "&&"], n: [0, "if"], color: COL.yellow, at: 2.6 },
+            { m: [0, "(X-=S(D)/9,Z+=C(D)/9)"], n: [1, "X -= Math.sin(angle) / 9"], color: COL.cyan, at: 3.6 },
+        ],
+    });
+    const ua = seg(t, 7, 7.5);
+    if (ua > 0) {
+        const line = UNPACKED;
+        const cw = charW(24);
+        const parts = wrap(line, 64);
+        parts.forEach((l, i) => {
+            const marks = [];
+            let from = 0;
+            for (;;) {
+                const k = l.indexOf("W(", from);
+                if (k < 0) break;
+                marks.push([k, k + 1, tint(COL.green, .6 * ua)]);
+                from = k + 1;
+            }
+            code(l, 960 - 64 * cw / 2, 712 + i * 40, { size: 24, alpha: ua, marks });
+        });
+        txt("W, used by the keys and by the rays", 960, 664, { size: 22, align: "center", color: COL.green, alpha: ua });
+    }
+});
+
+scene(24, [
+    [.3, 6.8, "Remember the reset trick: every column ends with R = !fillRect() = true. The last column of a frame too."],
+    [7, 14.8, "Keys only fire between frames, so when the handler runs, R is always true. True is 1."],
+    [15, 23.8, "So W checks the spot exactly 1 unit ahead in the direction you're walking. Walls get a free, built-in buffer."],
+], t => {
+    background();
+    chapter("06", "Collision", t);
+    // R over time, three frames: a sawtooth that always returns to 1
+    const gx = 160, gy = 220, gw = 1600, gh = 420;
+    panel(gx - 30, gy - 50, gw + 60, gh + 120, { fill: COL.panel });
+    txt("R over time", gx, gy - 12, { size: 22, weight: 800, color: COL.yellow, font: MONO });
+    const yOf = R => gy + gh - (R - 0) / 8 * gh;
+    g.save();
+    g.strokeStyle = "#3a3e4b";
+    g.setLineDash([6, 6]);
+    g.beginPath();
+    g.moveTo(gx, yOf(1));
+    g.lineTo(gx + gw, yOf(1));
+    g.stroke();
+    g.setLineDash([]);
+    const frames = 3, fw = gw / frames;
+    const reveal = seg(t, .5, 6) * gw;
+    g.beginPath();
+    g.rect(gx, gy - 20, reveal, gh + 40);
+    g.clip();
+    g.strokeStyle = COL.yellow;
+    g.lineWidth = 3;
+    for (let f = 0; f < frames; f++) {
+        const fx = gx + f * fw;
+        g.beginPath();
+        const cols = 26;
+        for (let c = 0; c < cols; c++) {
+            const hit = 2 + 5 * Math.abs(Math.sin(c * 1.7 + f * 2.3));
+            const x1 = fx + 20 + c / cols * (fw - 120), x2 = fx + 20 + (c + 1) / cols * (fw - 120);
+            if (c === 0) g.moveTo(x1, yOf(1));
+            g.lineTo(x2 - 2, yOf(hit));
+            g.lineTo(x2, yOf(1));
+        }
+        g.stroke();
+        g.fillStyle = "rgba(126,224,129,.15)";
+        g.fillRect(fx + fw - 100, gy, 100, gh);
+    }
+    g.restore();
+    txt("1  (true)", gx - 14, yOf(1) + 8, { size: 20, align: "right", color: COL.dim, font: MONO });
+    for (let f = 0; f < frames; f++) {
+        const fx = gx + f * fw;
+        txt(`frame ${f + 1}`, fx + (fw - 100) / 2, gy + gh + 40, { size: 22, align: "center", color: COL.dim, alpha: seg(t, .5 + f * 1.5, 1 + f * 1.5) });
+        const ka = seg(t, 7 + f * .8, 7.5 + f * .8);
+        txt("keys", fx + fw - 50, gy + gh + 40, { size: 22, weight: 800, align: "center", color: COL.green, alpha: ka });
+        txt("R = 1", fx + fw - 50, yOf(1) - 20, { size: 20, weight: 800, align: "center", color: COL.green, alpha: ka, font: MONO });
+    }
+    const ca = seg(t, 15, 15.6);
+    if (ca > 0) {
+        panel(360, 790, 1200, 80, { fill: "#203a2a", alpha: ca });
+        code("W(D)  ≡  openAhead(angle, 1)", 960 - 28 * charW(38) / 2, 845, { size: 38, color: COL.green, alpha: ca });
+    }
+});
+
+const WALL_T = faceT(0, -1);
+const WALK_WALL = simulate({ X: 2.5, Z: 15.2, T: WALL_T }, [
+    { wait: 15 },
+    { key: "w", n: 110 },
+    { look: WALL_T + .5, n: 40 },
+    { key: "w", n: 50 },
+    { look: WALL_T - .7, n: 50 },
+    { key: "w", n: 50 },
+    { wait: 20 },
+]);
+
+scene(WALK_WALL.length / FPS, [
+    [.3, 6.8, "Walking straight at a wall. The dotted line is W's look, 1 unit ahead: green is floor."],
+    [7, 13.8, "The moment the look lands in the wall, it turns red, && skips the step, and you stand still."],
+    [14, WALK_WALL.length / FPS - .2, "Turn a little and push again: wherever the spot 1 ahead is wall, you stay put."],
+], t => {
+    background();
+    chapter("06", "Collision", t);
+    const st = atFrame(WALK_WALL, t * FPS);
+    splitScene(st, { s: 80, cx: 3.2, cz: 12.6, probe: true });
+    const y = INFO_Y;
+    panel(SPLIT_CANVAS.x, y, SPLIT_CANVAS.w, INFO_H, { fill: COL.panel });
+    keycaps(SPLIT_CANVAS.x + 30, y + 12, st.key, 66);
+    code(`Z = ${fmt(st.Z, 2)}`, SPLIT_CANVAS.x + 330, y + 70, { size: 32, color: COL.pink });
+    if (st.probe) {
+        const ok = st.probe.ok;
+        code(ok ? "W: floor → step" : "W: wall → no step", SPLIT_CANVAS.x + 330, y + 130, { size: 32, color: ok ? COL.green : COL.red });
+    }
+});
+
+scene(18, [
+    [.3, 6.8, "Does stopping a whole unit short look odd? No: at R = 1 a wall slice is 1927 px tall."],
+    [7, 17.8, "That's already taller than the 1080 px screen, so the wall fills your view either way. Closer would look the same."],
+], t => {
+    background();
+    chapter("06", "Collision", t);
+    const sx = 760, sy = 300, sh = 400, sw = sh * 16 / 9;
+    const scale = sh / 1080;
+    g.save();
+    g.strokeStyle = COL.cyan;
+    g.lineWidth = 4;
+    g.strokeRect(sx, sy, sw, sh);
+    g.restore();
+    txt("the screen, 1080 px", sx + sw / 2, sy - 20, { size: 24, align: "center", color: COL.cyan });
+    const Rs = [[4, sx + 150], [2, sx + 325], [1, sx + 500]];
+    Rs.forEach(([R, x], k) => {
+        const a = seg(t, .5 + k * 1.5, 1 + k * 1.5);
+        const h = 1927 / R * scale;
+        const top = sy + sh / 2 - h / 2;
+        g.save();
+        g.globalAlpha = a;
+        g.fillStyle = R === 1 ? COL.pink : "#565c6e";
+        g.fillRect(x, top, 60, h);
+        g.restore();
+        txt(`R = ${R}`, x + 76, sy + sh / 2 - 6, { size: 26, weight: 800, color: R === 1 ? COL.pink : COL.text, alpha: a });
+        txt(`${Math.round(1927 / R)} px`, x + 76, sy + sh / 2 + 28, { size: 22, color: COL.dim, alpha: a });
+    });
+});
+
+const SLIDE_T = faceT(.3, 1);
+const WALK_SLIDE = simulate({ X: 30.6, Z: 10, T: SLIDE_T }, [
+    { wait: 15 },
+    { key: "w", n: 140 },
+    { wait: 25 },
+]);
+
+scene(WALK_SLIDE.length / FPS + 6, [
+    [.3, 6.8, "What there isn't: sliding. Brush a wall at a shallow angle and you stop dead, even though you were mostly going along it."],
+    [7, 13.8, "Sliding means testing X and Z separately. That costs about 28 more characters than the dweet has."],
+    [14, WALK_SLIDE.length / FPS + 5.8, "So: stop dead. A fair trade for 140 characters."],
+], t => {
+    background();
+    chapter("06", "Collision", t);
+    const st = atFrame(WALK_SLIDE, t * FPS);
+    splitScene(st, { s: 70, cx: 31, cz: 12.2, probe: true });
+    const y = INFO_Y;
+    panel(SPLIT_CANVAS.x, y, SPLIT_CANVAS.w, INFO_H, { fill: COL.panel });
+    keycaps(SPLIT_CANVAS.x + 30, y + 12, st.key, 66);
+    if (st.probe) code(st.probe.ok ? "W: floor → step" : "W: wall → stuck", SPLIT_CANVAS.x + 330, y + 100, { size: 32, color: st.probe.ok ? COL.green : COL.red });
+});
+
+scene(16, [
+    [.3, 6.8, "Written out, collision is one if. The 1 is the true left in R by the drawing loop."],
+    [7, 15.8, "In the dweet it costs W( ... )&& and nothing else, because the function and the distance were already there."],
+], t => {
+    background();
+    chapter("06", "Collision", t);
+    codeBlock(NORMAL.slice(18, 25), 380, 280, { size: 38, lh: 62, alpha: seg(t, .2, .8), focus: [2], dimTo: .45, marks: { 2: [[NORMAL[20].indexOf("1)"), NORMAL[20].indexOf("1)") + 1, tint(COL.green, .45)]] } });
+});
+
+// 07 the whole thing, again ----------------------------------------------
+
+const SECTIONS = [
+    { color: COL.pink, mini: ["w=j=c.width|=t?", ":X=Z=T=7"], norm: [0, 1, 27] },
+    { color: COL.purple, mini: ["onkeydown=e=>W(D=T+(e.which|57)*527)&&(X-=S(D)/9,Z+=C(D)/9)"], norm: [18, 19, 20, 21, 22, 23, 24] },
+    { color: COL.green, mini: ["%9>2"], norm: [3, 4, 5, 6] },
+    { color: COL.cyan, mini: ["W=D=>(X-R*S(D)|Z+R*C(D))"], norm: [8, 9, 10, 11, 12] },
+    { color: COL.orange, mini: ["j;R=W(T+j/w)?R+.1:!x.fillRect(j--,540-1e3/R,2/R,w/R))"], norm: [26, 28, 29, 30, 31, 32, 33, 34, 35, 36] },
+    { color: COL.yellow, mini: ["onmousemove=e=>T=e.x/90"], norm: [14, 15, 16] },
+];
+
+scene(24, [
+    [.3, 6.8, "All six pieces, side by side: the 192 characters, and the 37 lines they stand for."],
+    [7, 15.8, "Setup, the key handler with its collision, the world rule, W, the ray loop that draws, and the mouse."],
+    [16, 23.8, "Nothing in the dweet is decoration. Even R's leftover true is load-bearing."],
+], t => {
+    background();
+    chapter("07", "All together", t);
+    const lines = wrap(UNPACKED, 64);
+    const cw = charW(26);
+    lines.forEach((l, i) => {
+        const marks = [];
+        const lineStart = i * 64;
+        SECTIONS.forEach((s, k) => {
+            const sa = seg(t, 7 + k * 1.2, 7.6 + k * 1.2);
+            if (sa <= 0) return;
+            for (const piece of s.mini) {
+                const a = UNPACKED.indexOf(piece);
+                const b = a + piece.length;
+                const x = Math.max(a, lineStart) - lineStart, y = Math.min(b, lineStart + 64) - lineStart;
+                if (y > x) marks.push([x, y, tint(s.color, .35 * sa)]);
+            }
+        });
+        code(l, 960 - 64 * cw / 2, 150 + i * 40, { size: 26, alpha: seg(t, .2, .8), marks });
+    });
+    const half = 18;
+    const lmarks = {};
+    SECTIONS.forEach((s, k) => {
+        const sa = seg(t, 7 + k * 1.2, 7.6 + k * 1.2);
+        if (sa <= 0) return;
+        for (const n of s.norm) lmarks[n] = [[0, NORMAL[n].length, tint(s.color, .22 * sa)]];
+    });
+    const pick = (a, b) => Object.fromEntries(Object.entries(lmarks).filter(([n]) => n >= a && n < b).map(([n, m]) => [n - a, m]));
+    codeBlock(NORMAL.slice(0, half), 140, 340, { size: 20, lh: 31, alpha: seg(t, .8, 1.4), marks: pick(0, half) });
+    codeBlock(NORMAL.slice(half), 1000, 340, { size: 20, lh: 31, alpha: seg(t, .8, 1.4), marks: pick(half, NORMAL.length) });
+});
+
+const WALK_FINAL = simulate({ X: 7, Z: 7, T: 7 }, [
+    { wait: 20 },
+    { look: faceT(1, .05), n: 50 },
+    { to: [31.2, 7.4] },
+    { look: faceT(0, 1), n: 40 },
+    { to: [31.2, 11.5] },
+    { to: [31.2, 14.6] },
+    { look: faceT(-1, -.1), n: 50 },
+    { to: [15, 14.6] },
+    { to: [6, 14.6] },
+    { look: faceT(-1, 0) + 2.5, n: 90 },
+    { wait: 30 },
+]);
+
+scene(WALK_FINAL.length / FPS + 6, [
+    [.3, 6.8, "A last walk. Long halls, pillars, and walls that finally mean something."],
+    [WALK_FINAL.length / FPS + .3, WALK_FINAL.length / FPS + 5.8, "192 characters, packed into 140. Built on dwitter.net/d/34522."],
+], t => {
+    const end = WALK_FINAL.length / FPS;
+    const st = atFrame(WALK_FINAL, t * FPS);
+    const w = dweet(st.X, st.Z, st.T, { hits: HITS });
+    g.drawImage(dc, 0, 0, W, H);
+    const v = { x: 1460, y: 60, w: 400, h: 400, cx: st.X, cz: st.Z, s: 28 };
+    drawMap(v, { grid: false });
+    drawFan(v, st.X, st.Z, st.T, HITS, w, { step: 12, lw: 1 });
+    if (st.probe) drawProbe(v, st);
+    drawPlayer(v, st.X, st.Z, st.T, { r: 8 });
+    txt("BIRD'S EYE", 1460, 492, { size: 20, weight: 800, color: "#111", spacing: 3 });
+    const ea = seg(t, end, end + .8);
+    if (ea > 0) {
+        g.save();
+        g.globalAlpha = ea;
+        g.fillStyle = COL.bg;
+        g.fillRect(0, 0, W, H);
+        g.restore();
+        txt("WASD MOUSE", 960, 400, { size: 120, weight: 900, align: "center", color: COL.yellow, alpha: ea, spacing: 6 });
+        txt("golfed, with collision  ·  140 chars", 960, 490, { size: 40, weight: 600, align: "center", color: COL.text, alpha: ea, font: MONO });
+        txt("original: dwitter.net/d/34522", 960, 580, { size: 30, align: "center", color: COL.dim, alpha: ea, font: MONO });
+        txt("built on dwitter.net/d/23034 and d/29581", 960, 630, { size: 30, align: "center", color: COL.dim, alpha: ea, font: MONO });
+    }
+});
+const TOTAL_FRAMES = Math.round(sceneStart * FPS);
+
+// ---------------------------------------------------------------- captions
+
+function caption(time) {
+    for (const c of CAPTIONS) {
+        if (time < c.a || time > c.b) continue;
+        const a = Math.min(seg(time, c.a, c.a + .25), 1 - seg(time, c.b - .25, c.b));
+        g.save();
+        g.font = `600 36px ${SANS}`;
+        const lines = splitCaption(c.text, 1500);
+        const lh = 48;
+        const wmax = Math.max(...lines.map(l => g.measureText(l).width));
+        const y0 = H - 50 - lines.length * lh;
+        g.globalAlpha = a;
+        g.fillStyle = "rgba(0,0,0,.78)";
+        rrect(W / 2 - wmax / 2 - 28, y0 - 14, wmax + 56, lines.length * lh + 26, 14);
+        g.fill();
+        g.fillStyle = "#fff";
+        g.textAlign = "center";
+        g.textBaseline = "top";
+        lines.forEach((l, i) => g.fillText(l, W / 2, y0 + i * lh));
+        g.restore();
+    }
+}
+
+function splitCaption(s, maxW) {
+    const words = s.split(" ");
+    const lines = [];
+    let cur = "";
+    for (const wd of words) {
+        const tryS = cur ? cur + " " + wd : wd;
+        if (g.measureText(tryS).width > maxW && cur) {
+            lines.push(cur);
+            cur = wd;
+        } else {
+            cur = tryS;
+        }
+    }
+    lines.push(cur);
+    return lines;
+}
+
+function renderFrame(n) {
+    const time = n / FPS;
+    let sc = SCENES[SCENES.length - 1];
+    for (const s of SCENES) if (time >= s.start && time < s.start + s.dur) { sc = s; break; }
+    g.save();
+    sc.draw(time - sc.start);
+    g.restore();
+    caption(time);
+}
+
+function srt() {
+    const ts = s => {
+        const ms = Math.round(s * 1000);
+        const p = (v, n) => String(v).padStart(n, "0");
+        return `${p(Math.floor(ms / 3600000), 2)}:${p(Math.floor(ms / 60000) % 60, 2)}:${p(Math.floor(ms / 1000) % 60, 2)},${p(ms % 1000, 3)}`;
+    };
+    return CAPTIONS.map((c, i) => `${i + 1}\n${ts(c.a)} --> ${ts(c.b)}\n${c.text}\n`).join("\n");
+}
+
+window.TOTAL_FRAMES = TOTAL_FRAMES;
+window.renderFrame = renderFrame;
+window.srt = srt;
+
+// Playback in a normal browser tab: one frame per animation tick, no clock.
+if (!/render/.test(location.search)) {
+    let f = Number(new URLSearchParams(location.search).get("f") ?? 0);
+    const tick = () => {
+        renderFrame(f);
+        f = (f + 1) % TOTAL_FRAMES;
+        requestAnimationFrame(tick);
+    };
+    document.fonts.ready.then(tick);
+}
+</script>
+</body>
+</html>
