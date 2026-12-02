@@ -12,7 +12,7 @@
 <canvas id="c"></canvas>
 <script>
 "use strict";
-// WASD Mouse (golfed, with collision) explainer movie. Every frame is a pure function of the frame number:
+// WASD Mouse (land.js: golfed, with collision) explainer movie. Every frame is a pure function of the frame number:
 // renderFrame(n) draws frame n. There is no randomness and no clock.
 
 const W = 1920, H = 1080, FPS = 30;
@@ -23,11 +23,11 @@ const g = cv.getContext("2d");
 const dc = document.createElement("canvas");
 const dx = dc.getContext("2d");
 
-const PACKED = "𩡯𬠨𭰽𪠽𨰮𭱩𩁴𪁼👴🱯𫡫𩑹𩁯𭱮👥🐾𥰨𡀽𥀫𚁥𛡷𪁩𨱨𯀵𝰩𚠵𜠷𚐦𙠨𦀭👓𚁄𚐯𞐬𦠫👃𚁄𚐯𞐩𞡘👚👔🐷𛁗👄🐾𚁘𛑒𚡓𚁄𚑼𦠫𤠪𠰨𡀩𚐥𞐾𜠻𪠻𤠽𥰨𥀫𪠯𭰩🱒𚰮𜐺𘑸𛡦𪑬𫁒𩑣𭀨𪠭𛐬𝐴𜀭𜑥𜰯𤠬𜠯𤠬𭰯𤠩𚑯𫡭𫱵𬱥𫑯𭡥👥🐾𥀽𩐮𮀯𞐰";
+const PACKED = "𩡯𬠨𭰽𪠽𨰮𭱩𩁴𪁼👴🱯𫡫𩑹𩁯𭱮👥🐾𥰨𚁥𛡷𪁩𨱨𯀵𝰩𚠵𜠷𚐦𙠨𦀽𠐬𦠽𠠩𞡘👚👔🐷𛁗👄🐾𚀨𠐽𦀭𤠪𤰨𡀫👔𚐩𯀨𠠽𦠫𤠪𠰨𡀩𚐩𙐹🠲𞱪𞱒👗𚁪𛱷𚐿𤠫𛠱𞠡𮀮𩡩𫁬𤡥𨱴𚁪𛐭𛀵𝀰𛐱𩐳𛱒𛀲𛱒𛁷𛱒𚐯𞐩𫱮𫑯𭑳𩑭𫱶𩐽𩐽🡔👥𛡸𛰹𜀠";
 const PRE = "eval(unescape(escape`";
 const POST = "`.replace(/u../g,'')))";
 const GLYPHS = [...PACKED];
-const UNPACKED = unescape(escape(PACKED).replace(/u../g, ""));
+const UNPACKED = unescape(escape(PACKED).replace(/u../g, "")).trimEnd();
 
 const COL = {
     bg: "#0e0f13", panel: "#181a21", panel2: "#20232c", text: "#ecebe8", dim: "#7d8293",
@@ -265,7 +265,7 @@ function dweet(X, Z, T, o = {}) {
     dx.fillStyle = "#fff";
     dx.fillRect(0, 0, w, 1080);
     dx.fillStyle = "#000";
-    let R = 1;
+    let R = 1 / 9;
     for (let j = w; j;) {
         const D = T + j / w;
         if (isOpen(X - R * Math.sin(D), Z + R * Math.cos(D)) && R < 400) {
@@ -280,7 +280,7 @@ function dweet(X, Z, T, o = {}) {
             else if (mode === "center") dx.fillRect(j, 540 - 1e3 / R, 1, w / R);
         }
         j--;
-        R = 1;
+        R = 1 / 9;
     }
     return w;
 }
@@ -442,7 +442,7 @@ function drawFan(v, X, Z, T, hits, w, o = {}) {
 // Marches one ray exactly like the dweet. Returns every sample.
 function march(X, Z, D) {
     const pts = [];
-    let R = 1;
+    let R = 1 / 9;
     for (;;) {
         const rx = X + dirX(D) * R, rz = Z + dirZ(D) * R;
         const or = rx | rz;
@@ -475,9 +475,21 @@ function floodFill(rule, sx, sz, n) {
 
 // ---------------------------------------------------------------- scripted input
 
-// The dweet's own key handler: D = T + (key | 57) * 527, and step 1/9 that way only if W(D) is open.
-// W reads R, which is true (1) between frames, so it looks exactly 1 unit ahead.
+// The dweet's own key handler: W((key | 57) * 527) adds T, checks the spot R = 1/9 ahead and keeps it in A, B.
+// If it is floor, X=A, Z=B: you land exactly on the spot that was checked.
 function press(st, k) {
+    const D = st.T + keyAngle(k);
+    const px = st.X + dirX(D) / 9, pz = st.Z + dirZ(D) / 9;
+    const ok = isOpen(px, pz);
+    if (ok) {
+        st.X = px;
+        st.Z = pz;
+    }
+    return { ok, px, pz };
+}
+
+// The earlier collide.js handler, for the corner-hole comparison: check 1 unit ahead, step 1/9.
+function pressOld(st, k) {
     const D = st.T + keyAngle(k);
     const px = st.X + dirX(D), pz = st.Z + dirZ(D);
     const ok = isOpen(px, pz);
@@ -492,7 +504,7 @@ const headingTo = (ex, ez) => Math.atan2(-ex, ez);
 
 // ops: {wait:n} {look:T, n} {key, n, every} {to:[x,z], every}
 // Every frame records X, Z, T, the key held, and the last probe (where W looked and what it said).
-function simulate(s0, ops) {
+function simulate(s0, ops, pf = press) {
     const st = { ...s0 };
     const out = [];
     let probe = null;
@@ -509,7 +521,7 @@ function simulate(s0, ops) {
         if (op.key) {
             const every = op.every ?? 2;
             for (let f = 0; f < op.n; f++) {
-                if (f % every === 0) probe = press(st, op.key);
+                if (f % every === 0) probe = pf(st, op.key);
                 push(op.key);
             }
         }
@@ -530,7 +542,7 @@ function simulate(s0, ops) {
                 const diff = want - st.T;
                 st.T += Math.sign(diff) * Math.min(Math.abs(diff), .06);
                 const walking = Math.abs(diff) < .3;
-                if (walking && out.length % every === 0) probe = press(st, "w");
+                if (walking && out.length % every === 0) probe = pf(st, "w");
                 push(walking ? "w" : "");
             }
         }
@@ -551,16 +563,18 @@ const tint = (hex, a) => `rgba(${parseInt(hex.slice(1, 3), 16)},${parseInt(hex.s
 const NORMAL = [
     "let X = 7, Z = 7;      // where you stand",
     "let T = 7;             // which way you look",
+    "let A, B;              // the last spot checked",
     "",
     "// floor or wall? (0, 1 or 2 is a wall)",
     "function isOpen(x, z) {",
     "    return (x | z) % 9 > 2;",
     "}",
     "",
-    "// is the spot `dist` away at `angle` floor?",
+    "// check the spot `dist` away at `angle`",
     "function openAhead(angle, dist) {",
-    "    return isOpen(X - dist * Math.sin(angle),",
-    "                  Z + dist * Math.cos(angle));",
+    "    A = X - dist * Math.sin(angle);",
+    "    B = Z + dist * Math.cos(angle);",
+    "    return isOpen(A, B);",
     "}",
     "",
     "onmousemove = e => {",
@@ -569,9 +583,9 @@ const NORMAL = [
     "",
     "onkeydown = e => {",
     "    const angle = T + (e.which | 57) * 527;",
-    "    if (openAhead(angle, 1)) {",
-    "        X -= Math.sin(angle) / 9;",
-    "        Z += Math.cos(angle) / 9;",
+    "    if (openAhead(angle, 1 / 9)) {",
+    "        X = A;  // step onto the",
+    "        Z = B;  // spot just checked",
     "    }",
     "};",
     "",
@@ -579,7 +593,7 @@ const NORMAL = [
     "    const w = canvas.width = 1927; // clears",
     "    for (let col = w; col > 0; col--) {",
     "        const angle = T + col / w;",
-    "        let dist = 1;",
+    "        let dist = 1 / 9;",
     "        while (openAhead(angle, dist))",
     "            dist += 0.1;",
     "        ctx.fillRect(col, 540 - 1000 / dist,",
@@ -690,7 +704,7 @@ function splitScene(st, o = {}) {
     return { v, w, h };
 }
 
-// Where the key handler looked: a line 1 unit ahead, green if open, red if wall.
+// Where the key handler looked: a line to the spot it checked, green if open, red if wall.
 function drawProbe(v, st, o = {}) {
     const p = st.probe;
     const [ax, ay] = toScreen(v, st.X, st.Z);
@@ -746,7 +760,7 @@ const WALK_OPEN = simulate({ X: 7, Z: 7, T: 7 }, [
 
 scene(14, [
     [.3, 5.2, "A first-person 3D walker with solid walls. Mouse to look, WASD to walk."],
-    [5.5, 13.7, "The whole program is 192 characters, packed into dwitter's 140. Let's build it up, one idea at a time."],
+    [5.5, 13.7, "The whole program is 187 characters, packed into 137 of dwitter's 140. Let's build it up, one idea at a time."],
 ], t => {
     const st = atFrame(WALK_OPEN, t * FPS);
     const w = dweet(st.X, st.Z, st.T, { hits: HITS });
@@ -796,8 +810,8 @@ function glyphBox(ch, x, y, size, o = {}) {
 scene(30, [
     [.3, 5.8, "Here is the dweet as you'd paste it. Almost all of it is characters no font can draw."],
     [6, 11.8, "Each one secretly holds two ASCII letters, and the wrapper decodes them back. (The first video explains how.)"],
-    [12, 17.8, "Decoded, it's 192 characters of JavaScript in one dense line."],
-    [18, 24.8, "Written out the normal way, the same program is about 37 lines."],
+    [12, 17.8, "Decoded, it's 187 characters of JavaScript in one dense line."],
+    [18, 24.8, "Written out the normal way, the same program is about 39 lines."],
     [25, 29.8, "We'll walk through it in six steps: the world, rays, drawing, mouse, keys, collision."],
 ], t => {
     background();
@@ -832,7 +846,7 @@ scene(30, [
     // written out
     const na = seg(t, 18, 18.6) * (1 - seg(t, 24.6, 25.2));
     if (na > 0) {
-        const half = 18;
+        const half = 20;
         codeBlock(NORMAL.slice(0, half), 140, 170, { size: 23, lh: 37, alpha: na, reveal: (t - 18) * 7 });
         codeBlock(NORMAL.slice(half), 1000, 170, { size: 23, lh: 37, alpha: na, reveal: (t - 18) * 7 - half });
     }
@@ -1117,11 +1131,11 @@ scene(16, [
     background();
     chapter("01", "The world", t);
     explain(t, {
-        mini: ["W=D=>(X-R*S(D)|Z+R*C(D))%9>2"],
+        mini: ["W=D=>((A=X-R*S(D+=T))|(B=Z+R*C(D)))%9>2"],
         norm: ["function isOpen(x, z) {", "    return (x | z) % 9 > 2;", "}"],
-        my: 300, normAt: 1, miniSize: 48, normSize: 42,
+        my: 300, normAt: 1, miniSize: 44, normSize: 42,
         pairs: [
-            { m: [0, "X-R*S(D)"], n: [1, "x"], color: COL.cyan, at: 1.6 },
+            { m: [0, "X-R*S(D+=T)"], n: [1, "x"], color: COL.cyan, at: 1.6 },
             { m: [0, "|"], n: [1, "|"], color: COL.yellow, at: 2.4 },
             { m: [0, "Z+R*C(D)"], n: [1, "z"], color: COL.pink, at: 3.2 },
             { m: [0, "%9>2"], n: [1, "% 9 > 2"], color: COL.green, at: 4 },
@@ -1211,27 +1225,27 @@ scene(20, [
 
 scene(18, [
     [.3, 5.8, "The asking is done by W. You give it an angle D, it looks R steps along that angle."],
-    [6, 11.8, "S and C are dwitter's Math.sin and Math.cos. -sin and cos turn an angle into a direction."],
+    [6, 11.8, "S and C are dwitter's Math.sin and Math.cos. On the way, W adds T to D itself (D+=T) and keeps the spot it checked in A and B."],
     [12, 17.8, "Notice W never takes R as an input. It just reads whatever R holds right now. Remember that."],
 ], t => {
     background();
     chapter("02", "Rays", t);
     explain(t, {
-        mini: ["W=D=>(X-R*S(D)|Z+R*C(D))%9>2"],
-        norm: ["function openAhead(angle, dist) {", "    return isOpen(X - dist * Math.sin(angle),", "                  Z + dist * Math.cos(angle));", "}"],
-        my: 260, normAt: 1, miniSize: 46, normSize: 36,
+        mini: ["W=D=>((A=X-R*S(D+=T))|(B=Z+R*C(D)))%9>2"],
+        norm: NORMAL.slice(10, 15),
+        my: 240, normAt: 1, miniSize: 42, normSize: 34,
         pairs: [
             { m: [0, "D", 2], n: [0, "angle"], color: COL.purple, at: 1.4 },
             { m: [0, "R"], n: [0, "dist"], color: COL.yellow, at: 2.2 },
-            { m: [0, "X-R*S(D)"], n: [1, "X - dist * Math.sin(angle)"], color: COL.cyan, at: 6.2 },
-            { m: [0, "Z+R*C(D)"], n: [2, "Z + dist * Math.cos(angle)"], color: COL.pink, at: 7 },
-            { m: [0, "%9>2"], n: [1, "isOpen"], color: COL.green, at: 8 },
+            { m: [0, "A=X-R*S(D+=T)"], n: [1, "A = X - dist * Math.sin(angle)"], color: COL.cyan, at: 6.2 },
+            { m: [0, "B=Z+R*C(D)"], n: [2, "B = Z + dist * Math.cos(angle)"], color: COL.pink, at: 7 },
+            { m: [0, "%9>2"], n: [3, "isOpen(A, B)"], color: COL.green, at: 8 },
         ],
     });
     const ra = seg(t, 12, 12.6);
     if (ra > 0) {
-        panel(460, 770, 1000, 90, { fill: "#3a3220", alpha: ra });
-        txt("W has no R parameter: it uses the global R", 960, 828, { size: 32, weight: 700, align: "center", color: COL.yellow, alpha: ra });
+        panel(460, 790, 1000, 90, { fill: "#3a3220", alpha: ra });
+        txt("W has no R parameter: it uses the global R", 960, 848, { size: 32, weight: 700, align: "center", color: COL.yellow, alpha: ra });
     }
 });
 
@@ -1243,12 +1257,12 @@ scene(20, [
     background();
     chapter("02", "Rays", t);
     explain(t, {
-        mini: ["for( ... ;j;", "    R=W(T+j/w)", "        ?R+.1", "        :!x.fillRect(j--,...))"],
-        norm: ["for (let col = w; col > 0; col--) {", "    let dist = 1;", "    while (openAhead(T + col / w, dist))", "        dist += 0.1;", "    ctx.fillRect(col, ...);", "}"],
+        mini: ["for( ... ;j;", "    R=W(j/w)", "        ?R+.1", "        :!x.fillRect(j--,...)/9)"],
+        norm: ["for (let col = w; col > 0; col--) {", "    let dist = 1 / 9;", "    while (openAhead(T + col / w, dist))", "        dist += 0.1;", "    ctx.fillRect(col, ...);", "}"],
         my: 220, normAt: 1, miniSize: 36, normSize: 32,
         pairs: [
             { m: [0, "j"], n: [0, "col > 0"], color: COL.purple, at: 1.6 },
-            { m: [1, "W(T+j/w)"], n: [2, "openAhead(T + col / w, dist)"], color: COL.green, at: 6.2 },
+            { m: [1, "W(j/w)"], n: [2, "openAhead(T + col / w, dist)"], color: COL.green, at: 6.2 },
             { m: [2, "R+.1"], n: [3, "dist += 0.1"], color: COL.yellow, at: 7.2 },
             { m: [3, "x.fillRect"], n: [4, "ctx.fillRect"], color: COL.cyan, at: 8.4 },
             { m: [3, "j--"], n: [0, "col--"], color: COL.pink, at: 9.4 },
@@ -1258,38 +1272,38 @@ scene(20, [
 
 // R resets itself: the trick that was too quick last time, now step by step.
 scene(30, [
-    [.3, 5.8, "Something's missing. Each ray must start again at distance 1, but the dweet never writes R=1. How?"],
-    [6, 11.8, "Look at what the drawing branch stores into R: !x.fillRect(...). fillRect returns nothing: undefined."],
-    [12, 17.8, "!undefined is true. So after every wall, R becomes true."],
-    [18, 23.8, "And in arithmetic, true counts as 1. The next ray's first look is at 1, then true + .1 = 1.1, 1.2..."],
-    [24, 29.8, "The reset is a free side effect of drawing. And this true stays in R after the frame ends."],
+    [.3, 5.8, "Something's missing. Each ray must start again close to you, but the dweet never writes R=... for it. How?"],
+    [6, 11.8, "Look at what the drawing branch stores into R: !x.fillRect(...)/9. fillRect returns nothing: undefined."],
+    [12, 17.8, "!undefined is true. And in arithmetic, true counts as 1, so true/9 is 0.111: one ninth."],
+    [18, 23.8, "So the next ray's first look is 1/9 away, then 0.21, 0.31... marching on in steps of 0.1."],
+    [24, 29.8, "The reset is a free side effect of drawing. And that 1/9 stays in R after the frame ends. Remember that number."],
 ], t => {
     background();
     chapter("02", "Rays", t);
-    code("R = W(T+j/w) ? R+.1 : !x.fillRect(j--, ...)", 960 - 43 * charW(40) / 2, 230, { size: 40, marks: t > 6 ? [[22, 43, tint(COL.yellow, .3 * seg(t, 6, 6.5))]] : [] });
+    const line = "R = W(j/w) ? R+.1 : !x.fillRect(j--, ...)/9";
+    const k0 = line.indexOf("!");
+    code(line, 960 - line.length * charW(40) / 2, 230, { size: 40, marks: t > 6 ? [[k0, line.length, tint(COL.yellow, .3 * seg(t, 6, 6.5))]] : [] });
     const steps = [
         [6.5, "x.fillRect(...)", "undefined", COL.dim, "draws the slice, returns nothing"],
         [12.3, "!undefined", "true", COL.green, "not-nothing is true"],
-        [14.5, "R = true", "", COL.green, ""],
-        [18.3, "X - R*S(D)", "X - 1*S(D)", COL.cyan, "true acts as 1: first look at distance 1"],
-        [20.5, "R + .1", "1.1", COL.yellow, "then 1.2, 1.3, ... the march goes on"],
+        [14.5, "true / 9", "0.111", COL.green, "true counts as 1"],
+        [18.3, "X - R*S(D+=T)", "X - 0.111*S(D)", COL.cyan, "first look: 1/9 away"],
+        [20.5, "R + .1", "0.211", COL.yellow, "then 0.311, 0.411, ... the march goes on"],
     ];
     steps.forEach(([at, a, b, c, note], k) => {
         const sa = seg(t, at, at + .6);
         const y = 360 + k * 98;
         panel(260, y - 58, 1400, 84, { fill: COL.panel, alpha: sa });
         code(a, 300, y, { size: 36, color: COL.text, alpha: sa });
-        if (b) {
-            txt("→", 760, y - 2, { size: 40, color: COL.dim, alpha: sa });
-            code(b, 830, y, { size: 36, color: c, alpha: sa * seg(t, at + .5, at + 1) });
-        }
+        txt("→", 760, y - 2, { size: 40, color: COL.dim, alpha: sa });
+        code(b, 830, y, { size: 36, color: c, alpha: sa * seg(t, at + .5, at + 1) });
         txt(note, 1630, y - 6, { size: 24, align: "right", color: COL.dim, alpha: sa * seg(t, at + .8, at + 1.3) });
     });
     // a value box that follows R through one hit
     const va = seg(t, 6, 6.6);
-    const vals = [[6, "4.3"], [9, "undefined"], [12.3, "true"], [18.3, "1"], [20.5, "1.1"], [22, "1.2"], [23, "1.3"]];
+    const vals = [[6, "4.31"], [9, "undefined"], [12.3, "true"], [14.5, "0.111"], [20.5, "0.211"], [22, "0.311"], [23, "0.411"]];
     let cur = vals[0][1];
-    for (const [at, s] of vals) if (t >= at) cur = s;
+    for (const [at, v] of vals) if (t >= at) cur = v;
     panel(1500, 120, 340, 80, { fill: COL.panel2, alpha: va });
     code("R:", 1525, 173, { size: 30, color: COL.dim, alpha: va });
     code(cur, 1590, 173, { size: 34, color: COL.yellow, alpha: va });
@@ -1298,17 +1312,17 @@ scene(30, [
 scene(16, [
     [.3, 5.8, "One more corner: on the very first frame, R is still dwitter's R(), a color-making function."],
     [6, 10.8, "X - (a function)*S(D) is NaN. NaN|NaN is 0. 0 % 9 is 0: a wall, at distance NaN."],
-    [11, 15.8, "fillRect with NaN draws nothing, R becomes true, and every ray after that is normal. One column, lost once."],
+    [11, 15.8, "fillRect with NaN draws nothing, R becomes 1/9, and every ray after that is normal. One column, lost once."],
 ], t => {
     background();
     chapter("02", "Rays", t);
     const rows = [
         [.6, "R", "function R(r,g,b,a)", COL.purple],
-        [6.2, "X - R*S(D)", "NaN", COL.red],
+        [6.2, "X - R*S(D+=T)", "NaN", COL.red],
         [7.4, "NaN | NaN", "0", COL.text],
         [8.6, "0 % 9 > 2", "false  (wall!)", COL.red],
         [11.2, "x.fillRect(1927, NaN, ...)", "nothing drawn", COL.dim],
-        [12.6, "R = !undefined", "true", COL.green],
+        [12.6, "R = !undefined / 9", "0.111", COL.green],
     ];
     rows.forEach(([at, a, b, c], k) => {
         const ra = seg(t, at, at + .6);
@@ -1389,8 +1403,8 @@ scene(14, [
 ], t => {
     background();
     chapter("02", "Rays", t);
-    codeBlock(NORMAL.slice(8, 13), 300, 190, { size: 28, lh: 40, alpha: seg(t, .2, .8) });
-    codeBlock(NORMAL.slice(26), 300, 440, { size: 28, lh: 40, alpha: seg(t, .8, 1.4), focus: [0, 2, 3, 4, 5, 6, 9, 10] });
+    codeBlock(NORMAL.slice(9, 15), 300, 190, { size: 28, lh: 40, alpha: seg(t, .2, .8) });
+    codeBlock(NORMAL.slice(28), 300, 470, { size: 28, lh: 40, alpha: seg(t, .8, 1.4), focus: [0, 2, 3, 4, 5, 6, 9, 10] });
 });
 
 // 03 drawing -------------------------------------------------------------
@@ -1628,12 +1642,12 @@ scene(20, [
 
 scene(16, [
     [.3, 6.8, "Written out, drawing is one line: x, top, width, height. All four come from j and R."],
-    [7, 15.8, "And j-- sits inside the call, so moving to the next column costs no separate statement."],
+    [7, 15.8, "j-- sits inside the call, so moving to the next column is free. The /9 after it is the reset from chapter 2."],
 ], t => {
     background();
     chapter("03", "Drawing", t);
     explain(t, {
-        mini: ["!x.fillRect(j--,540-1e3/R,2/R,w/R)"],
+        mini: ["!x.fillRect(j--,540-1e3/R,2/R,w/R)/9"],
         norm: ["ctx.fillRect(col,            // x", "             540 - 1000 / dist, // top", "             2 / dist,          // width", "             w / dist);         // height", "col--;"],
         my: 250, normAt: 1, miniSize: 42, normSize: 32,
         pairs: [
@@ -1880,19 +1894,20 @@ scene(WALK_KEYS.length / FPS, [
 });
 
 scene(18, [
-    [.3, 6.8, "Written out: work out the angle, then step 1/9 of the way along it."],
-    [7, 17.8, "-sin and cos again, the same direction W uses for rays. Ignore the if for now: that's the last chapter."],
+    [.3, 6.8, "Written out: work out the angle and check the spot one step along it. W adds T itself, so the dweet passes only the key's part."],
+    [7, 17.8, "If it's floor, you land right on that spot: X = A, Z = B. That if is the last chapter."],
 ], t => {
     background();
     chapter("05", "Keys", t);
     explain(t, {
-        mini: ["onkeydown=e=>W(D=T+(e.which|57)*527)&&(X-=S(D)/9,Z+=C(D)/9)"],
-        norm: ["onkeydown = e => {", "    const angle = T + (e.which | 57) * 527;", "    if (openAhead(angle, 1)) {", "        X -= Math.sin(angle) / 9;", "        Z += Math.cos(angle) / 9;", "    }", "};"],
-        my: 250, normAt: 1, miniSize: 30, normSize: 34,
+        mini: ["onkeydown=e=>W((e.which|57)*527)&&(X=A,Z=B)"],
+        norm: NORMAL.slice(20, 27),
+        my: 250, normAt: 1, miniSize: 38, normSize: 34,
         pairs: [
-            { m: [0, "D=T+(e.which|57)*527"], n: [1, "angle = T + (e.which | 57) * 527"], color: COL.purple, at: 1.6 },
-            { m: [0, "X-=S(D)/9"], n: [3, "X -= Math.sin(angle) / 9"], color: COL.cyan, at: 3 },
-            { m: [0, "Z+=C(D)/9"], n: [4, "Z += Math.cos(angle) / 9"], color: COL.pink, at: 4 },
+            { m: [0, "(e.which|57)*527"], n: [1, "(e.which | 57) * 527"], color: COL.purple, at: 1.6 },
+            { m: [0, "W("], n: [2, "openAhead("], color: COL.green, at: 3 },
+            { m: [0, "X=A"], n: [3, "X = A"], color: COL.cyan, at: 7.4 },
+            { m: [0, "Z=B"], n: [4, "Z = B"], color: COL.pink, at: 8.2 },
         ],
     });
 });
@@ -1900,28 +1915,27 @@ scene(18, [
 // 06 collision ------------------------------------------------------------
 
 scene(22, [
-    [.3, 6.8, "Collision is that W in front. a && b only runs b when a is true. So you only move if W says the way is open."],
-    [7, 14.8, "It's the same W the rays use. The world rule is written once and asked by both."],
+    [.3, 6.8, "Collision is that W in front. a && b only runs b when a is true, so you only move if W says floor."],
+    [7, 14.8, "And the move is X=A, Z=B: you step onto the very spot W just checked. Same W the rays use."],
     [15, 21.8, "But W looks R ahead, and the key handler never sets R. So how far does it look?"],
 ], t => {
     background();
     chapter("06", "Collision", t);
     explain(t, {
-        mini: ["W(D=...)&&(X-=S(D)/9,Z+=C(D)/9)"],
-        norm: ["if (openAhead(angle, ???)) {", "    X -= Math.sin(angle) / 9;", "    Z += Math.cos(angle) / 9;", "}"],
+        mini: ["W((e.which|57)*527)&&(X=A,Z=B)"],
+        norm: ["if (openAhead(angle, ???)) {", "    X = A;", "    Z = B;", "}"],
         my: 220, normAt: 1, miniSize: 44, normSize: 38,
         pairs: [
-            { m: [0, "W(D=...)"], n: [0, "openAhead(angle, ???)"], color: COL.green, at: 1.6 },
+            { m: [0, "W((e.which|57)*527)"], n: [0, "openAhead(angle, ???)"], color: COL.green, at: 1.6 },
             { m: [0, "&&"], n: [0, "if"], color: COL.yellow, at: 2.6 },
-            { m: [0, "(X-=S(D)/9,Z+=C(D)/9)"], n: [1, "X -= Math.sin(angle) / 9"], color: COL.cyan, at: 3.6 },
+            { m: [0, "X=A"], n: [1, "X = A"], color: COL.cyan, at: 7.2 },
+            { m: [0, "Z=B"], n: [2, "Z = B"], color: COL.pink, at: 7.8 },
         ],
     });
-    const ua = seg(t, 7, 7.5);
+    const ua = seg(t, 9, 9.5);
     if (ua > 0) {
-        const line = UNPACKED;
         const cw = charW(24);
-        const parts = wrap(line, 64);
-        parts.forEach((l, i) => {
+        wrap(UNPACKED, 64).forEach((l, i) => {
             const marks = [];
             let from = 0;
             for (;;) {
@@ -1937,23 +1951,24 @@ scene(22, [
 });
 
 scene(24, [
-    [.3, 6.8, "Remember the reset trick: every column ends with R = !fillRect() = true. The last column of a frame too."],
-    [7, 14.8, "Keys only fire between frames, so when the handler runs, R is always true. True is 1."],
-    [15, 23.8, "So W checks the spot exactly 1 unit ahead in the direction you're walking. Walls get a free, built-in buffer."],
+    [.3, 6.8, "Remember the reset: every column ends with R = !fillRect()/9, which is 1/9. The last column of every frame too."],
+    [7, 14.8, "Keys only fire between frames, so when the handler runs, R is always 1/9."],
+    [15, 23.8, "So W checks exactly one step ahead and leaves that spot in A and B. The look and the step are the same 1/9."],
 ], t => {
     background();
     chapter("06", "Collision", t);
-    // R over time, three frames: a sawtooth that always returns to 1
+    // R over time, three frames: a sawtooth that always comes back down to 1/9
     const gx = 160, gy = 220, gw = 1600, gh = 420;
     panel(gx - 30, gy - 50, gw + 60, gh + 120, { fill: COL.panel });
     txt("R over time", gx, gy - 12, { size: 22, weight: 800, color: COL.yellow, font: MONO });
-    const yOf = R => gy + gh - (R - 0) / 8 * gh;
+    const yOf = R => gy + gh - R / 8 * gh;
+    const base = 1 / 9;
     g.save();
     g.strokeStyle = "#3a3e4b";
     g.setLineDash([6, 6]);
     g.beginPath();
-    g.moveTo(gx, yOf(1));
-    g.lineTo(gx + gw, yOf(1));
+    g.moveTo(gx, yOf(base));
+    g.lineTo(gx + gw, yOf(base));
     g.stroke();
     g.setLineDash([]);
     const frames = 3, fw = gw / frames;
@@ -1968,34 +1983,35 @@ scene(24, [
         g.beginPath();
         const cols = 26;
         for (let c = 0; c < cols; c++) {
-            const hit = 2 + 5 * Math.abs(Math.sin(c * 1.7 + f * 2.3));
+            const hit = 1.5 + 5.5 * Math.abs(Math.sin(c * 1.7 + f * 2.3));
             const x1 = fx + 20 + c / cols * (fw - 120), x2 = fx + 20 + (c + 1) / cols * (fw - 120);
-            if (c === 0) g.moveTo(x1, yOf(1));
+            if (c === 0) g.moveTo(x1, yOf(base));
             g.lineTo(x2 - 2, yOf(hit));
-            g.lineTo(x2, yOf(1));
+            g.lineTo(x2, yOf(base));
         }
         g.stroke();
         g.fillStyle = "rgba(126,224,129,.15)";
         g.fillRect(fx + fw - 100, gy, 100, gh);
     }
     g.restore();
-    txt("1  (true)", gx - 14, yOf(1) + 8, { size: 20, align: "right", color: COL.dim, font: MONO });
+    txt("1/9", gx - 14, yOf(base) + 8, { size: 20, align: "right", color: COL.dim, font: MONO });
     for (let f = 0; f < frames; f++) {
         const fx = gx + f * fw;
         txt(`frame ${f + 1}`, fx + (fw - 100) / 2, gy + gh + 40, { size: 22, align: "center", color: COL.dim, alpha: seg(t, .5 + f * 1.5, 1 + f * 1.5) });
         const ka = seg(t, 7 + f * .8, 7.5 + f * .8);
         txt("keys", fx + fw - 50, gy + gh + 40, { size: 22, weight: 800, align: "center", color: COL.green, alpha: ka });
-        txt("R = 1", fx + fw - 50, yOf(1) - 20, { size: 20, weight: 800, align: "center", color: COL.green, alpha: ka, font: MONO });
+        txt("R = 1/9", fx + fw - 50, yOf(base) - 24, { size: 20, weight: 800, align: "center", color: COL.green, alpha: ka, font: MONO });
     }
     const ca = seg(t, 15, 15.6);
     if (ca > 0) {
         panel(360, 790, 1200, 80, { fill: "#203a2a", alpha: ca });
-        code("W(D)  ≡  openAhead(angle, 1)", 960 - 28 * charW(38) / 2, 845, { size: 38, color: COL.green, alpha: ca });
+        const s2 = "W(D)  ≡  openAhead(angle, 1/9)";
+        code(s2, 960 - s2.length * charW(38) / 2, 845, { size: 38, color: COL.green, alpha: ca });
     }
 });
 
 const WALL_T = faceT(0, -1);
-const WALK_WALL = simulate({ X: 2.5, Z: 15.2, T: WALL_T }, [
+const WALK_WALL = simulate({ X: 2.5, Z: 14.6, T: WALL_T }, [
     { wait: 15 },
     { key: "w", n: 110 },
     { look: WALL_T + .5, n: 40 },
@@ -2006,51 +2022,80 @@ const WALK_WALL = simulate({ X: 2.5, Z: 15.2, T: WALL_T }, [
 ]);
 
 scene(WALK_WALL.length / FPS, [
-    [.3, 6.8, "Walking straight at a wall. The dotted line is W's look, 1 unit ahead: green is floor."],
-    [7, 13.8, "The moment the look lands in the wall, it turns red, && skips the step, and you stand still."],
-    [14, WALK_WALL.length / FPS - .2, "Turn a little and push again: wherever the spot 1 ahead is wall, you stay put."],
+    [.3, 6.8, "Walking straight at a wall, zoomed right in. The dot is where W looks: one step ahead. Green means floor, and you land on it."],
+    [7, 13.8, "When the dot lands in the wall it turns red, && skips the move, and you stand still, right at the wall's face."],
+    [14, WALK_WALL.length / FPS - .2, "Turn a little and push again: wherever the next step would be wall, you stay put."],
 ], t => {
     background();
     chapter("06", "Collision", t);
     const st = atFrame(WALK_WALL, t * FPS);
-    splitScene(st, { s: 80, cx: 3.2, cz: 12.6, probe: true });
+    splitScene(st, { s: 210, cx: st.X, cz: st.Z - .6, probe: true, fanStep: 24 });
     const y = INFO_Y;
     panel(SPLIT_CANVAS.x, y, SPLIT_CANVAS.w, INFO_H, { fill: COL.panel });
     keycaps(SPLIT_CANVAS.x + 30, y + 12, st.key, 66);
-    code(`Z = ${fmt(st.Z, 2)}`, SPLIT_CANVAS.x + 330, y + 70, { size: 32, color: COL.pink });
+    code(`Z = ${fmt(st.Z, 3)}`, SPLIT_CANVAS.x + 330, y + 70, { size: 32, color: COL.pink });
     if (st.probe) {
         const ok = st.probe.ok;
-        code(ok ? "W: floor → step" : "W: wall → no step", SPLIT_CANVAS.x + 330, y + 130, { size: 32, color: ok ? COL.green : COL.red });
+        code(ok ? "W: floor → land on it" : "W: wall → no step", SPLIT_CANVAS.x + 330, y + 130, { size: 32, color: ok ? COL.green : COL.red });
     }
 });
 
-scene(18, [
-    [.3, 6.8, "Does stopping a whole unit short look odd? No: at R = 1 a wall slice is 1927 px tall."],
-    [7, 17.8, "That's already taller than the 1080 px screen, so the wall fills your view either way. Closer would look the same."],
+// the corner hole: look 1 ahead and step 1/9 (the first cut) against landing on the checked spot
+const CORNER_T = faceT(.6, 4.1);
+const CORNER_OPS = [{ wait: 10 }, { key: "w", n: 120, every: 3 }, { wait: 20 }];
+const WALK_HOLE = simulate({ X: 29.9, Z: 7.4, T: CORNER_T }, CORNER_OPS, pressOld);
+const WALK_LAND = simulate({ X: 29.9, Z: 7.4, T: CORNER_T }, CORNER_OPS);
+
+function trail(v, walk, f, color) {
+    clipMap(v);
+    g.fillStyle = color;
+    for (let i = 0; i <= f; i += 3) {
+        const [sx, sy] = toScreen(v, walk[i].X, walk[i].Z);
+        g.fillRect(sx - 2.5, sy - 2.5, 5, 5);
+    }
+    g.restore();
+}
+
+scene(28, [
+    [.3, 6.8, "Why land on the checked spot? The first cut of this dweet looked a whole unit ahead but stepped only 1/9."],
+    [7, 13.8, "Walk diagonally past a corner: the spot 1 ahead is floor, but the little step lands inside the wall. You walk right through it."],
+    [14, 20.8, "Landing where W looked makes that impossible: you only ever stand on a spot W said was floor. And it's 5 characters shorter."],
+    [21, 27.8, "Rays start 1/9 out too, so a wall you lean on is drawn at its true distance instead of being skipped."],
 ], t => {
     background();
     chapter("06", "Collision", t);
-    const sx = 760, sy = 300, sh = 400, sw = sh * 16 / 9;
-    const scale = sh / 1080;
-    g.save();
-    g.strokeStyle = COL.cyan;
-    g.lineWidth = 4;
-    g.strokeRect(sx, sy, sw, sh);
-    g.restore();
-    txt("the screen, 1080 px", sx + sw / 2, sy - 20, { size: 24, align: "center", color: COL.cyan });
-    const Rs = [[4, sx + 150], [2, sx + 325], [1, sx + 500]];
-    Rs.forEach(([R, x], k) => {
-        const a = seg(t, .5 + k * 1.5, 1 + k * 1.5);
-        const h = 1927 / R * scale;
-        const top = sy + sh / 2 - h / 2;
-        g.save();
-        g.globalAlpha = a;
-        g.fillStyle = R === 1 ? COL.pink : "#565c6e";
-        g.fillRect(x, top, 60, h);
+    const f = clamp(Math.floor((t - 3) * FPS / 2.6), 0, WALK_HOLE.length - 1);
+    const sides = [
+        [{ x: 70, y: 150, w: 875, h: 680, s: 150, cx: 30.2, cz: 9.4 }, WALK_HOLE, "FIRST CUT: LOOK 1 AHEAD, STEP 1/9", COL.red],
+        [{ x: 975, y: 150, w: 875, h: 680, s: 150, cx: 30.2, cz: 9.4 }, WALK_LAND, "NOW: LAND WHERE W LOOKED", COL.green],
+    ];
+    for (const [v, walk, label, c] of sides) {
+        drawMap(v, { label });
+        trail(v, walk, f, c);
+        const st = walk[f];
+        if (st.probe) drawProbe(v, st);
+        drawPlayer(v, st.X, st.Z, st.T, { cone: false });
+        // every frame that stood inside a wall gets a red ring, and the badge stays once it happened
+        const bad = [];
+        for (let i = 0; i <= f; i++) if (!isOpen(walk[i].X, walk[i].Z)) bad.push(walk[i]);
+        clipMap(v);
+        for (const b of bad) {
+            const [sx, sy] = toScreen(v, b.X, b.Z);
+            g.beginPath();
+            g.arc(sx, sy, 16, 0, TAU);
+            g.strokeStyle = COL.red;
+            g.lineWidth = 4;
+            g.stroke();
+        }
         g.restore();
-        txt(`R = ${R}`, x + 76, sy + sh / 2 - 6, { size: 26, weight: 800, color: R === 1 ? COL.pink : COL.text, alpha: a });
-        txt(`${Math.round(1927 / R)} px`, x + 76, sy + sh / 2 + 28, { size: 22, color: COL.dim, alpha: a });
-    });
+        if (bad.length) {
+            panel(v.x + v.w / 2 - 250, v.y + v.h - 110, 500, 80, { fill: COL.red });
+            txt("WALKED THROUGH A WALL", v.x + v.w / 2, v.y + v.h - 56, { size: 32, weight: 900, align: "center", color: "#fff", spacing: 2 });
+        } else if (f > 60 && !walk[f].probe?.ok) {
+            panel(v.x + v.w / 2 - 190, v.y + v.h - 110, 380, 80, { fill: "#2f7a3a" });
+            txt("STOPPED IN THE OPEN", v.x + v.w / 2, v.y + v.h - 56, { size: 30, weight: 900, align: "center", color: "#fff", spacing: 2 });
+        }
+    }
 });
 
 const SLIDE_T = faceT(.3, 1);
@@ -2062,7 +2107,7 @@ const WALK_SLIDE = simulate({ X: 30.6, Z: 10, T: SLIDE_T }, [
 
 scene(WALK_SLIDE.length / FPS + 6, [
     [.3, 6.8, "What there isn't: sliding. Brush a wall at a shallow angle and you stop dead, even though you were mostly going along it."],
-    [7, 13.8, "Sliding means testing X and Z separately. That costs about 28 more characters than the dweet has."],
+    [7, 13.8, "Sliding means testing X and Z separately. That costs about 30 more characters than the dweet has."],
     [14, WALK_SLIDE.length / FPS + 5.8, "So: stop dead. A fair trade for 140 characters."],
 ], t => {
     background();
@@ -2076,29 +2121,30 @@ scene(WALK_SLIDE.length / FPS + 6, [
 });
 
 scene(16, [
-    [.3, 6.8, "Written out, collision is one if. The 1 is the true left in R by the drawing loop."],
-    [7, 15.8, "In the dweet it costs W( ... )&& and nothing else, because the function and the distance were already there."],
+    [.3, 6.8, "Written out, collision is one if, and the step is two assignments. The 1/9 is whatever the drawing loop left in R."],
+    [7, 15.8, "In the dweet it costs W( ... )&& and X=A,Z=B: the function, the distance and the spot were all already there."],
 ], t => {
     background();
     chapter("06", "Collision", t);
-    codeBlock(NORMAL.slice(18, 25), 380, 280, { size: 38, lh: 62, alpha: seg(t, .2, .8), focus: [2], dimTo: .45, marks: { 2: [[NORMAL[20].indexOf("1)"), NORMAL[20].indexOf("1)") + 1, tint(COL.green, .45)]] } });
+    const l = NORMAL[22], k = l.indexOf("1 / 9");
+    codeBlock(NORMAL.slice(20, 27), 380, 280, { size: 38, lh: 62, alpha: seg(t, .2, .8), focus: [2, 3, 4], dimTo: .45, marks: { 2: [[k, k + 5, tint(COL.green, .45)]] } });
 });
 
 // 07 the whole thing, again ----------------------------------------------
 
 const SECTIONS = [
-    { color: COL.pink, mini: ["w=j=c.width|=t?", ":X=Z=T=7"], norm: [0, 1, 27] },
-    { color: COL.purple, mini: ["onkeydown=e=>W(D=T+(e.which|57)*527)&&(X-=S(D)/9,Z+=C(D)/9)"], norm: [18, 19, 20, 21, 22, 23, 24] },
-    { color: COL.green, mini: ["%9>2"], norm: [3, 4, 5, 6] },
-    { color: COL.cyan, mini: ["W=D=>(X-R*S(D)|Z+R*C(D))"], norm: [8, 9, 10, 11, 12] },
-    { color: COL.orange, mini: ["j;R=W(T+j/w)?R+.1:!x.fillRect(j--,540-1e3/R,2/R,w/R))"], norm: [26, 28, 29, 30, 31, 32, 33, 34, 35, 36] },
-    { color: COL.yellow, mini: ["onmousemove=e=>T=e.x/90"], norm: [14, 15, 16] },
+    { color: COL.pink, mini: ["w=j=c.width|=t?", ":X=Z=T=7"], norm: [0, 1, 2, 29] },
+    { color: COL.purple, mini: ["onkeydown=e=>W((e.which|57)*527)&&(X=A,Z=B)"], norm: [20, 21, 22, 23, 24, 25, 26] },
+    { color: COL.green, mini: ["%9>2"], norm: [4, 5, 6, 7] },
+    { color: COL.cyan, mini: ["W=D=>((A=X-R*S(D+=T))|(B=Z+R*C(D)))"], norm: [9, 10, 11, 12, 13, 14] },
+    { color: COL.orange, mini: ["j;R=W(j/w)?R+.1:!x.fillRect(j--,540-1e3/R,2/R,w/R)/9)"], norm: [28, 30, 31, 32, 33, 34, 35, 36, 37, 38] },
+    { color: COL.yellow, mini: ["onmousemove=e=>T=e.x/90"], norm: [16, 17, 18] },
 ];
 
 scene(24, [
-    [.3, 6.8, "All six pieces, side by side: the 192 characters, and the 37 lines they stand for."],
+    [.3, 6.8, "All six pieces, side by side: the 187 characters, and the 39 lines they stand for."],
     [7, 15.8, "Setup, the key handler with its collision, the world rule, W, the ray loop that draws, and the mouse."],
-    [16, 23.8, "Nothing in the dweet is decoration. Even R's leftover true is load-bearing."],
+    [16, 23.8, "Nothing in the dweet is decoration. Even the 1/9 R is left holding is load-bearing."],
 ], t => {
     background();
     chapter("07", "All together", t);
@@ -2119,7 +2165,7 @@ scene(24, [
         });
         code(l, 960 - 64 * cw / 2, 150 + i * 40, { size: 26, alpha: seg(t, .2, .8), marks });
     });
-    const half = 18;
+    const half = 20;
     const lmarks = {};
     SECTIONS.forEach((s, k) => {
         const sa = seg(t, 7 + k * 1.2, 7.6 + k * 1.2);
@@ -2127,8 +2173,8 @@ scene(24, [
         for (const n of s.norm) lmarks[n] = [[0, NORMAL[n].length, tint(s.color, .22 * sa)]];
     });
     const pick = (a, b) => Object.fromEntries(Object.entries(lmarks).filter(([n]) => n >= a && n < b).map(([n, m]) => [n - a, m]));
-    codeBlock(NORMAL.slice(0, half), 140, 340, { size: 20, lh: 31, alpha: seg(t, .8, 1.4), marks: pick(0, half) });
-    codeBlock(NORMAL.slice(half), 1000, 340, { size: 20, lh: 31, alpha: seg(t, .8, 1.4), marks: pick(half, NORMAL.length) });
+    codeBlock(NORMAL.slice(0, half), 140, 330, { size: 19, lh: 28, alpha: seg(t, .8, 1.4), marks: pick(0, half) });
+    codeBlock(NORMAL.slice(half), 1000, 330, { size: 19, lh: 28, alpha: seg(t, .8, 1.4), marks: pick(half, NORMAL.length) });
 });
 
 const WALK_FINAL = simulate({ X: 7, Z: 7, T: 7 }, [
@@ -2147,7 +2193,7 @@ const WALK_FINAL = simulate({ X: 7, Z: 7, T: 7 }, [
 
 scene(WALK_FINAL.length / FPS + 6, [
     [.3, 6.8, "A last walk. Long halls, pillars, and walls that finally mean something."],
-    [WALK_FINAL.length / FPS + .3, WALK_FINAL.length / FPS + 5.8, "192 characters, packed into 140. Built on dwitter.net/d/34522."],
+    [WALK_FINAL.length / FPS + .3, WALK_FINAL.length / FPS + 5.8, "187 characters, packed into 137. Built on dwitter.net/d/34522."],
 ], t => {
     const end = WALK_FINAL.length / FPS;
     const st = atFrame(WALK_FINAL, t * FPS);
