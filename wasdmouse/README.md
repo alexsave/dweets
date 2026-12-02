@@ -890,6 +890,68 @@ The walls come out as panels one unit wide in two shades, and walking or strafin
 - **One multiplier for the key**, as in `T+e.which*k`.
   The four key codes cannot be put a quarter turn apart by any single multiplier.
 
+### Landing on the probed point
+
+`collide.js` is the dweet with walls at `(X|Z)%9<3` and a collision test: `W(D)` probes the point one unit ahead, and the player then steps a ninth of a unit.
+The probe is one point, so a walk that passes a wall corner diagonally steps into the wall cell while the probe already sits in the open cell behind it.
+`scenarios/diagonal.txt` walks from (29.9, 7.4) toward (30.5, 11.5) and ends at (29.99, 8.06), inside the wall cell (29, 8).
+A seeded run of 7 million steps put `collide.js` inside a wall 15240 times.
+
+```js
+eval(unescape(escape`𩡯𬠨𭰽𪠽𨰮𭱩𩁴𪁼👴🱯𫡫𩑹𩁯𭱮👥🐾𥰨𚁥𛡷𪁩𨱨𯀵𝰩𚠵𜠷𚐦𙠨𦀽𠐬𦠽𠠩𞡘👚👔🐷𛁗👄🐾𚀨𠐽𦀭𤠪𤰨𡀫👔𚐩𯀨𠠽𦠫𤠪𠰨𡀩𚐩𙐹🠲𞱪𞱒👗𚁪𛱷𚐿𤠫𛠱𞠡𮀮𩡩𫁬𤡥𨱴𚁪𛐭𛀵𝀰𛐱𩐳𛱒𛀲𛱒𛁷𛱒𚐯𞐩𫱮𫑯𭑳𩑭𫱶𩐽𩐽🡔👥𛡸𛰹𜀠`.replace(/u../g,'')))
+```
+```js
+for(w=j=c.width|=t?onkeydown=e=>W((e.which|57)*527)&&(X=A,Z=B):X=Z=T=7,W=D=>((A=X-R*S(D+=T))|(B=Z+R*C(D)))%9>2;j;R=W(j/w)?R+.1:!x.fillRect(j--,540-1e3/R,2/R,w/R)/9)onmousemove=e=>T=e.x/90
+```
+
+This is 187 characters, 5 fewer than `collide.js`, and the player steps onto the very point that was tested.
+
+- `W` keeps the tested point in `A` and `B`, and the key handler takes it with `X=A,Z=B`.
+  A step can only end on a point that passed the wall test, so the same 7 million steps end inside a wall 0 times.
+- `W` adds `T` itself with `D+=T`, so the two callers pass `j/w` and the key angle bare.
+- Every column ends with `R=!x.fillRect(...)/9`, which leaves `R` at a ninth.
+  That ninth is the length of a step, and it is also where the next ray starts.
+- Rays that start a ninth of a unit out draw a wall the player is leaning on.
+  Rays that start a whole unit out begin behind a corner the player hugs and look straight through it, which `scenarios/hug.txt` shows.
+- The nine extra samples on every ray cost time: 19 ms a frame becomes 25 at the start, and 37 becomes 46 in the longest view.
+
+#### Panels on half the walls: `(A&1|2)/R`
+
+```js
+eval(unescape(escape`𩡯𬠨𭰽𪠽𨰮𭱩𩁴𪁼👴🱯𫡫𩑹𩁯𭱮👥🐾𥰨𚁥𛡷𪁩𨱨𯀵𝰩𚠵𜠷𚐦𙠨𦀽𠐬𦠽𠠩𞡘👚👔🐷𛁗👄🐾𚀨𠐽𦀭𤠪𤰨𡀫👔𚐩𯀨𠠽𦠫𤠪𠰨𡀩𚐩𙐹🠲𞱪𞱒👗𚁪𛱷𚐿𤠫𛠱𞠡𮀮𩡩𫁬𤡥𨱴𚁪𛐭𛀵𝀰𛐱𩐳𛱒𛀨𠐦𜑼𜠩𛱒𛁷𛱒𚐯𞐩𫱮𫑯𭑳𩑭𫱶𩐽𩐽🡔👥𛡸𛰹𜀠`.replace(/u../g,'')))
+```
+```js
+for(w=j=c.width|=t?onkeydown=e=>W((e.which|57)*527)&&(X=A,Z=B):X=Z=T=7,W=D=>((A=X-R*S(D+=T))|(B=Z+R*C(D)))%9>2;j;R=W(j/w)?R+.1:!x.fillRect(j--,540-1e3/R,(A&1|2)/R,w/R)/9)onmousemove=e=>T=e.x/90
+```
+
+This is 193 characters, packed to exactly 140.
+`A` is already the hit point, so the panels cost 6 characters where they used to cost 16.
+A face that runs along X changes shade once per unit, and a face that runs along Z keeps one shade, which differs from the face on the other side of the wall.
+The full pattern `(A+B&1|2)/R` is 195 characters, one too many.
+
+#### Turning at a wall: `T+=.1`
+
+```js
+eval(unescape(escape`𩡯𬠨𭰽𪠽𨰮𭱩𩁴𪁼👴🱯𫡫𩑹𩁯𭱮👥🐾𥰨𚁥𛡷𪁩𨱨𯀵𝰩𚠵𜠷𚐿𚁘👁𛁚👂𚐺𥀫🐮𜐺𦀽𦠽𥀽𝰬𥰽𡀽🠨𚁁👘𛑒𚡓𚁄𚰽𥀩𚑼𚁂👚𚱒𚡃𚁄𚐩𚐥𞐾𜠻𪠻𤠽𥰨𪠯𭰩🱒𚰮𜐺𘑸𛡦𪑬𫁒𩑣𭀨𪠭𛐬𝐴𜀭𜑥𜰯𤠬𜠯𤠬𭰯𤠩𛰹𚑯𫡭𫱵𬱥𫑯𭡥👥🐾𥀽𩐮𮀯𞐰`.replace(/u../g,'')))
+```
+```js
+for(w=j=c.width|=t?onkeydown=e=>W((e.which|57)*527)?(X=A,Z=B):T+=.1:X=Z=T=7,W=D=>((A=X-R*S(D+=T))|(B=Z+R*C(D)))%9>2;j;R=W(j/w)?R+.1:!x.fillRect(j--,540-1e3/R,2/R,w/R)/9)onmousemove=e=>T=e.x/90
+```
+
+This is 192 characters.
+A blocked step turns the player a tenth of a radian, so holding a key against a wall steers along it.
+`scenarios/graze.txt` meets the wall at Z = -1 at a shallow angle: with the wall on the left the player slides from X = 5.2 to X = 8.9 and stays between Z = -.96 and -.99.
+With the wall on the right the turn goes the long way round, 29 presses on the spot, and the player walks back the way it came.
+The next mouse move sets `T` again and the turn is lost.
+
+#### Left out
+
+- **Sliding by testing the X and the Z move apart** is 224 characters, 30 too many.
+- **Rotating the step until it is open**, `for(D=...;!W(D);D+=.1);`, is 202 characters, 8 too many.
+- **Keeping the rays at one unit** with `W(...,R=.1)` is 190 characters and costs no frame time, and it looks through the corners the player hugs.
+- **Ray steps that grow with distance**, `R/.9` in place of `R+.1`, halve the frame time and turn every wall into a few broad blocks.
+- **A shorter key formula** of the forms `k%e.which`, `k/e.which`, `e.which**k` and `e.which%k` with up to six characters in `k`: none puts the four keys a quarter turn apart.
+
 ### Tools
 
 ```
@@ -897,10 +959,14 @@ node pack.mjs pack dweet.js
 node pack.mjs readme
 node shoot.mjs scratch/shots scenarios/tour.txt original.js dweet.js
 node shoot.mjs scratch/shots scenarios/corner.txt original.js dweet.js
+node shoot.mjs scratch/shots scenarios/diagonal.txt collide.js land.js
+node walks.mjs 3000 1
 ```
 
 `pack.mjs` packs a source file and prints the measured length, counted in code points as dwitter counts them.
 `pack.mjs readme` checks that every packed dweet in this file fits in 140 and unpacks to the source printed under it.
 `harness.html` runs a dweet the way dwitter does: in a frame of its own, with `c`, `x`, `S`, `C`, `T`, `R` and `u(t)` called once per frame.
 `shoot.mjs` drives that page in headless Chrome with real mouse and key events, writes a picture at every `shot`, and compares each source's pictures with the first source's.
+A `walk` step presses a key many times and counts the presses that end in a wall cell of the collide map, and a `place` step puts the player at a given spot.
+`walks.mjs` runs the key handlers of `collide.js` and `land.js` on seeded walks and counts the steps that end inside a wall.
 Opening `harness.html?code=...` in a browser plays a dweet live.
