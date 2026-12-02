@@ -778,3 +778,129 @@ for (let displayX = canvasWidth; displayX; ) {
     }
 }
 ```
+
+## Golfed version
+
+Everything above describes dweet 34522 as it was posted.
+This section describes a later pass over it that first shortens the code and then spends the freed characters.
+
+### The squeeze
+
+```js
+eval(unescape(escape`𩡯𬠨𭰽𪠽𨰮𭱩𩁴𪁼👴🱯𫡫𩑹𩁯𭱮👥🐾𚁘𚰽𠰨𪐽𥀫𚁥𛡷𪁩𨱨𙠶𚐪𝐮𝐩𛰹𛁚𚰽𤰨𪐩𛰹𚐺𦀽𦠽𝰻𪠻𤠽𦀭𤠪𤰨𡀽𥀫𪠯𭰭𛠵𚐦𦠫𤠪𠰨𡀩🱒𚰮𜐺𘑸𛡦𪑬𫁒𩑣𭀨𪠭𛐬𝐴𜀭𜑥𜰯𤠬𜠯𤠬𭰯𤠩𚑯𫡭𫱵𬱥𫑯𭡥👥🐾𥀽𩐮𮀯𞐰`.replace(/u../g,'')))
+```
+```js
+for(w=j=c.width|=t?onkeydown=e=>(X+=C(i=T+(e.which&6)*5.5)/9,Z+=S(i)/9):X=Z=7;j;R=X-R*S(D=T+j/w-.5)&Z+R*C(D)?R+.1:!x.fillRect(j--,540-1e3/R,2/R,w/R))onmousemove=e=>T=e.x/90
+```
+
+This is 172 characters, which packs to 129 of the 140, and it plays the same as 34522.
+All 22 characters come out of the `J` array.
+
+The four keys map to `e.which&6` values of 0, 2, 4 and 6 for a, s, d and w, and each step of 2 is a quarter turn of the movement direction.
+A direction that turns in even steps is an angle, so the key can be turned into an angle and fed to `C` and `S` directly.
+
+```js
+onkeydown=e=>(X+=C(i=T+(e.which&6)*5.5)/9,Z+=S(i)/9)
+```
+
+A quarter turn per step of 2 would be `(e.which&6)*-.785`, which is pi/4 going backwards.
+Going backwards an eighth of a turn is the same as going forwards seven eighths, and seven eighths of a turn is 5.4978, so `5.5` does the job in three characters.
+
+| Key | `e.which&6` | `(e.which&6)*5.5` | Minus whole turns | Movement |
+|:---:|:---:|:---:|:---:|:---:|
+| a | 0 | 0 | 0 | `(C(T), S(T))` |
+| s | 2 | 11 | 4.717, three quarters of a turn | `(S(T), -C(T))` |
+| d | 4 | 22 | 3.150, half a turn | `(-C(T), -S(T))` |
+| w | 6 | 33 | 1.584, a quarter turn | `(-S(T), C(T))` |
+
+Those are the same four vectors the `J` array held.
+The rounding in `5.5` puts w off by 0.76 degrees, d by 0.5 and s by 0.25, which is 0.013 units of drift per unit walked.
+`.785` is exact to 0.14 degrees and costs one more character.
+
+With the array gone, the handler itself takes its place after the `?`.
+`c.width|=` is then handed a function, which counts as 0, so the width stays as it is.
+
+### What the freed characters bought
+
+```js
+eval(unescape(escape`𩡯𬠨𭰽𪠽𨰮𭱩𩁴𪁼👴🱯𫡫𩑹𩁯𭱮👥🐾𚁘𚰽𠰨𪐽𥀫𚁥𛡷𪁩𨱨𙠶𚐪𝐮𝐩𛰹𛁚𚰽𤰨𪐩𛰹𚐺𦀽𦠽𥀽𜐰𞱪𞱒🐨𠐽𦀭𤠪𤰨𡀽𥀫𪠯𭰭𛠵𚐩𙠨𠠽𦠫𤠪𠰨𡀩𚐦𜐵🱒𚰮𜐺𘑸𛡦𪑬𫁒𩑣𭀨𪠭𛐬𝐴𜀭𜑥𜰯𤠬𚁁𚱂𙠱𯀲𚐯𤠬𭰯𤠩𚑯𫡭𫱵𬱥𫑯𭡥👥🐾𥀽𩐮𮀯𞐰`.replace(/u../g,'')))
+```
+```js
+for(w=j=c.width|=t?onkeydown=e=>(X+=C(i=T+(e.which&6)*5.5)/9,Z+=S(i)/9):X=Z=T=10;j;R=(A=X-R*S(D=T+j/w-.5))&(B=Z+R*C(D))&15?R+.1:!x.fillRect(j--,540-1e3/R,(A+B&1|2)/R,w/R))onmousemove=e=>T=e.x/90
+```
+
+This is 194 characters again, packed to exactly 140.
+
+```js
+for(
+        w=j=c.width|=t?onkeydown=e=>(X+=C(i=T+(e.which&6)*5.5)/9,Z+=S(i)/9):X=Z=T=10;
+        j;
+        R=(A=X-R*S(D=T+j/w-.5))&(B=Z+R*C(D))&15
+            ?R+.1
+            :!x.fillRect(j--,540-1e3/R,(A+B&1|2)/R,w/R)){
+    onmousemove=e=>T=e.x/90
+}
+```
+
+#### It draws before the mouse moves: `X=Z=T=10`
+
+34522 starts with `T` still being `Math.tan`, so the screen is black until the first mouse move.
+Setting `T` in the first frame gives the dweet a picture from the start, which is what the feed on dwitter shows.
+Sharing one value between the position and the angle is the cheapest way to set all three.
+Of the values tried, 10 gives the best opening view: a corridor running off into the distance with a near wall on the left.
+The first frame now does `c.width|=10`, so the canvas is 1930 wide where it was 1927.
+
+#### The map repeats, so every ray ends: `&15`
+
+In 34522 a cell is open when `X&Z` is anything other than 0.
+Two negative numbers always share their sign bit, so the whole corner of the map where both coordinates are negative is open.
+A ray sent into that corner never meets a wall, and `R` grows by `.1` forever.
+Facing that corner from the start and holding w for 100 key repeats, about four seconds, freezes the tab.
+`corner.txt` in `scenarios` walks that path, and `shoot.mjs` reports the frame that never returns.
+
+`&15` keeps only the low four bits of the AND, so the map is the same 16 by 16 tile repeated in every direction.
+Inside the first tile the walls are exactly where they were.
+Every ray now meets a wall within about 12 units, wherever the player is, and the corner that used to be empty has walls to look at.
+The trade is deliberate: beyond 16 units the old map kept growing into larger and emptier triangles, and the new one repeats.
+
+#### Panelled walls: `(A+B&1|2)/R`
+
+A flat grey wall gives no clue of movement along it.
+`A` and `B` keep the point where the ray met the wall.
+Along one face of a wall one of them stays put while the other runs, so `A+B&1` flips once per unit along the face.
+`|2` turns that into 2 or 3, which replaces the fixed `2` in the opacity.
+The walls come out as panels one unit wide in two shades, and walking or strafing slides them past.
+
+### Ideas that were tried and left out
+
+- **Collision with walls.**
+  It fits in about 15 characters as `(a=X+..)&(b=Z+..)&&(X=a,Z=b)`.
+  The open cells of this map are the holes of a Sierpinski triangle, and each hole is sealed off from the others, so the player would be shut in one small room.
+  Walking through walls is the only way to see the map.
+- **Looking up and down**, by letting `e.y` replace the `540`.
+  `e.y` is measured in screen pixels and the canvas is 1080 tall whatever size it is shown at, so the horizon would sit in a different place in the feed and in fullscreen.
+- **A floor.**
+  It takes a second `fillRect` per column, about 27 characters, and 16 were free.
+- **Marching in steps that grow with distance**, `R/.98` in place of `R+.1`.
+  Near walls come out smoother, and the frame takes twice as long.
+- **Correcting the fisheye**, `1e3/(R*=C(D-T))`.
+  With steps of `.1` each band of equal depth turns into a slanted segment, which looks worse than the flat bands.
+- **Gliding movement**, with a velocity that decays every frame.
+  It came out 10 characters too long.
+- **One multiplier for the key**, as in `T+e.which*k`.
+  The four key codes cannot be put a quarter turn apart by any single multiplier.
+
+### Tools
+
+```
+node pack.mjs pack dweet.js
+node pack.mjs readme
+node shoot.mjs scratch/shots scenarios/tour.txt original.js dweet.js
+node shoot.mjs scratch/shots scenarios/corner.txt original.js dweet.js
+```
+
+`pack.mjs` packs a source file and prints the measured length, counted in code points as dwitter counts them.
+`pack.mjs readme` checks that every packed dweet in this file fits in 140 and unpacks to the source printed under it.
+`harness.html` runs a dweet the way dwitter does: in a frame of its own, with `c`, `x`, `S`, `C`, `T`, `R` and `u(t)` called once per frame.
+`shoot.mjs` drives that page in headless Chrome with real mouse and key events, writes a picture at every `shot`, and compares each source's pictures with the first source's.
+Opening `harness.html?code=...` in a browser plays a dweet live.
