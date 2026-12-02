@@ -1,0 +1,36 @@
+# A seeded walk on which collide.js cuts through the corner of a wall cell.
+# Every press is checked, and the shots show the view around the cut.
+frames 2
+mouse 1154 540
+walk a 113
+mouse 1582 540
+walk a 24
+mouse 1079 540
+walk a 68
+mouse 912 540
+walk s 54
+mouse 37 540
+walk d 115
+mouse 1413 540
+walk d 97
+mouse 671 540
+walk d 116
+mouse 571 540
+walk w 71
+mouse 1113 540
+walk a 4
+mouse 1081 540
+walk w 10
+mouse 78 540
+walk w 28
+mouse 620 540
+walk s 53
+mouse 1440 540
+frames 2
+shot before
+walk s 2
+frames 2
+shot corner
+walk s 27
+frames 2
+shot after

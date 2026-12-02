@@ -58,6 +58,11 @@
         return ["X", "Z", "T"].map(k => typeof inner[k] === "number" ? inner[k].toFixed(4) : typeof inner[k]).join(" ");
     }
 
+    // Whether the player stands in a wall cell of the collide map, where (X|Z)%9 is 0, 1 or 2.
+    function inWall() {
+        return !((inner.X | inner.Z) % 9 > 2);
+    }
+
     // The canvas as the viewer sees it: its own pixels over white.
     function flat() {
         const f = document.createElement("canvas");

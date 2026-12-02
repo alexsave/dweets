@@ -1,0 +1,16 @@
+# Stand a fiftieth of a unit from the corner cell at (29, 8) and look around.
+# Rays that start a whole unit out begin behind the corner and miss it.
+frames 2
+place 29.9774 7.9501
+mouse 507 540
+frames 2
+shot ahead
+mouse 470 540
+frames 2
+shot left
+mouse 560 540
+frames 2
+shot right
+mouse 620 540
+frames 2
+shot along

@@ -1,0 +1,46 @@
+# Walk diagonally past wall corners, which is where a probe that looks one unit ahead steps into a wall cell.
+# Row 8 of the map has walls at x = 27, 28 and 29, and the first walk goes from (29.9, 7.4) toward (30.5, 11.5).
+frames 2
+place 29.9 7.4
+mouse 507 540
+frames 2
+shot corner-a-from
+walk w 6
+frames 2
+shot corner-a-at
+walk w 40
+frames 2
+shot corner-a-past
+# The same corner from the other side, strafing.
+place 30.6 9.4
+mouse 366 540
+walk a 60
+frames 2
+shot corner-b
+# Backwards past the corner of the cell at (16, 11).
+place 16.1765 10.8768
+mouse 1440 540
+walk s 30
+frames 2
+shot corner-c
+# Straight at a corner point, from four sides.
+place 30.5 7.5
+mouse 636 540
+walk w 60
+frames 2
+shot corner-d
+place 26.5 6.5
+mouse 494 540
+walk w 60
+frames 2
+shot corner-e
+place 30.5 9.5
+mouse 919 540
+walk w 60
+frames 2
+shot corner-f
+place 26.5 7.5
+mouse 354 540
+walk w 60
+frames 2
+shot corner-g

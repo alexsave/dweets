@@ -7,7 +7,9 @@
 //   frames N          run N frames
 //   mouse X Y         move the mouse there
 //   key K N           press key K (w, a, s or d) N times
-//   shot NAME         write outdir/NAME-<source>.png and print the player's state
+//   walk K N          press key K N times, and after every press count whether the player is in a wall cell
+//   place X Z         put the player at that spot of the map
+//   shot NAME        write outdir/NAME-<source>.png and print the player's state
 //   time N            run N frames and print how long one takes
 import { spawn } from "node:child_process";
 import { mkdtempSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
@@ -107,11 +109,25 @@ async function play(source, first) {
                 await send("Input.dispatchKeyEvent", { type: "rawKeyDown", ...key });
                 await send("Input.dispatchKeyEvent", { type: "keyUp", ...key });
             }
+        } else if (verb === "place") {
+            await evaluate(`inner.X = ${Number(a)}, inner.Z = ${Number(b)}`);
+        } else if (verb === "walk") {
+            const key = { windowsVirtualKeyCode: KEYS[a], key: a, code: "Key" + a.toUpperCase() };
+            let inside = 0, first = "";
+            for (let n = 0; n < Number(b ?? 1); n++) {
+                await send("Input.dispatchKeyEvent", { type: "rawKeyDown", ...key });
+                await send("Input.dispatchKeyEvent", { type: "keyUp", ...key });
+                if (await evaluate("inWall()")) {
+                    inside++;
+                    first ||= `, first at press ${n + 1}, X Z T = ${await evaluate("state()")}`;
+                }
+            }
+            console.log(`  walk ${a} ${b}: ${inside} presses ended in a wall${first}, now X Z T = ${await evaluate("state()")}`);
         } else if (verb === "shot") {
             const url = await evaluate("png()");
             const file = join(outdir, `${a}-${source.label}.png`);
             writeFileSync(file, Buffer.from(url.slice(url.indexOf(",") + 1), "base64"));
-            let line = `  ${file}  X Z T = ${await evaluate("state()")}, ${await evaluate("inked()")} pixels inked`;
+            let line = `  ${file}  X Z T = ${await evaluate("state()")}, ${await evaluate("inWall()") ? "IN A WALL" : "in the open"}, ${await evaluate("inked()")} pixels inked`;
             // The first source's pictures stay in the outer page to be compared against.
             if (first) await evaluate(`keep(${JSON.stringify(a)})`);
             else line += ` | against ${sources[0].label}: ${await evaluate(`diff(${JSON.stringify(a)})`)}`;

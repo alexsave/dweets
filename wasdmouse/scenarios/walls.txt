@@ -1,0 +1,85 @@
+# Thirty long walks into walls, with every key and in many directions.
+# The legs come from a seeded generator (seed 7), every press is checked for standing in a wall cell,
+# and every third stop is pictured.
+frames 2
+mouse 458 540
+walk d 113
+mouse 1779 540
+walk w 142
+mouse 693 540
+walk w 48
+frames 2
+shot leg03
+mouse 1889 540
+walk d 103
+mouse 867 540
+walk s 112
+mouse 1492 540
+walk d 90
+frames 2
+shot leg06
+mouse 910 540
+walk d 83
+mouse 924 540
+walk w 129
+mouse 1601 540
+walk a 61
+frames 2
+shot leg09
+mouse 1884 540
+walk w 94
+mouse 876 540
+walk w 53
+mouse 1193 540
+walk d 50
+frames 2
+shot leg12
+mouse 1162 540
+walk d 71
+mouse 1133 540
+walk a 77
+mouse 983 540
+walk s 77
+frames 2
+shot leg15
+mouse 303 540
+walk d 115
+mouse 728 540
+walk d 98
+mouse 342 540
+walk a 150
+frames 2
+shot leg18
+mouse 1128 540
+walk a 60
+mouse 833 540
+walk w 40
+mouse 1327 540
+walk d 57
+frames 2
+shot leg21
+mouse 1042 540
+walk s 145
+mouse 712 540
+walk a 116
+mouse 1590 540
+walk s 97
+frames 2
+shot leg24
+mouse 1508 540
+walk d 78
+mouse 1698 540
+walk w 73
+mouse 1823 540
+walk s 65
+frames 2
+shot leg27
+mouse 100 540
+walk a 139
+mouse 1459 540
+walk w 101
+mouse 1452 540
+walk a 79
+frames 2
+shot leg30
+time 30

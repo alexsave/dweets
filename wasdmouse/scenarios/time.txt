@@ -1,0 +1,18 @@
+# Frame time from five views: the start, a long corridor, a near wall, an open hall and a far corner.
+frames 3
+time 60
+mouse 212 540
+frames 2
+time 60
+mouse 300 500
+frames 2
+time 60
+place 13.5 7.5
+mouse 1500 540
+frames 2
+time 60
+place 30.5 4.5
+mouse 700 540
+frames 2
+shot hall
+time 60

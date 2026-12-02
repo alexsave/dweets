@@ -1,0 +1,60 @@
+# Walk into the long wall at Z = -1 at a shallow angle, from both sides.
+# The wall runs from X = 3 to X = 9, and everything below it is solid.
+# The player starts at (3.2, -.6) heading (1, -.2), and then at (8.8, -.6) heading (-1, -.2).
+frames 2
+place 3.2 -.6
+mouse 361 540
+frames 2
+shot east-0
+walk w 8
+frames 2
+shot east-1
+walk w 8
+frames 2
+shot east-2
+walk w 8
+frames 2
+shot east-3
+walk w 8
+frames 2
+shot east-4
+walk w 8
+frames 2
+shot east-5
+walk w 8
+frames 2
+shot east-6
+walk w 8
+frames 2
+shot east-7
+walk w 8
+frames 2
+shot east-8
+place 8.8 -.6
+mouse 114 540
+frames 2
+shot west-0
+walk w 8
+frames 2
+shot west-1
+walk w 8
+frames 2
+shot west-2
+walk w 8
+frames 2
+shot west-3
+walk w 8
+frames 2
+shot west-4
+walk w 8
+frames 2
+shot west-5
+walk w 8
+frames 2
+shot west-6
+walk w 8
+frames 2
+shot west-7
+walk w 8
+frames 2
+shot west-8
