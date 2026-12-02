@@ -1,0 +1,26 @@
+frames 3
+shot start
+time 30
+mouse 300 500
+frames 2
+shot look300
+mouse 212 540
+frames 2
+shot look212
+time 30
+key w 30
+frames 2
+shot w30
+mouse 700 540
+frames 2
+shot look700
+key s 40
+frames 2
+shot s40
+mouse 1500 200
+frames 2
+shot look1500
+key d 30
+frames 2
+shot d30
+time 30

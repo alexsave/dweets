@@ -1,0 +1,116 @@
+<!doctype html>
+<meta charset="utf-8">
+<title>dwitter harness</title>
+<style>
+    html, body { margin: 0; background: #888; overflow: hidden; }
+    iframe { display: block; width: 1920px; height: 1080px; border: 0; }
+</style>
+<script>
+    // The dweet runs in a frame of its own, as on dwitter, so every load starts from clean globals.
+    // This page is what dwitter puts in that frame: the canvas on white, the shorthands, and u(t).
+    const INNER = `<!doctype html>
+<style>
+    html, body { margin: 0; overflow: hidden; }
+    canvas { display: block; width: 100%; background: #fff; }
+</style>
+<canvas id="c" width="1920" height="1080"></canvas>
+<script>
+    var c = document.getElementById("c");
+    var x = c.getContext("2d");
+    var S = Math.sin;
+    var C = Math.cos;
+    var T = Math.tan;
+    var R = (r, g, b, a = 1) => "rgba(" + (r | 0) + "," + (g | 0) + "," + (b | 0) + "," + a + ")";
+    var frameNumber = 0;
+    function u(t) {
+        DWEET
+    }
+    // One frame at 60 per second, with dwitter's own time fix.
+    function step() {
+        var time = frameNumber / 60;
+        if ((time * 60 | 0) == frameNumber - 1) time += 0.000001;
+        frameNumber++;
+        u(time);
+    }
+<\/script>`;
+
+    let inner = null;
+
+    // load(code) installs the dweet as the body of u(t) in a new frame.
+    function load(code) {
+        document.querySelector("iframe")?.remove();
+        const frame = document.createElement("iframe");
+        frame.srcdoc = INNER.replace("DWEET", () => code);
+        document.body.append(frame);
+        return new Promise(done => frame.addEventListener("load", () => {
+            inner = frame.contentWindow;
+            inner.focus();
+            done(true);
+        }));
+    }
+
+    function step(n = 1) {
+        for (let i = 0; i < n; i++) inner.step();
+    }
+
+    // What the dweet keeps in globals, for checking movement by number.
+    function state() {
+        return ["X", "Z", "T"].map(k => typeof inner[k] === "number" ? inner[k].toFixed(4) : typeof inner[k]).join(" ");
+    }
+
+    // The canvas as the viewer sees it: its own pixels over white.
+    function flat() {
+        const f = document.createElement("canvas");
+        f.width = inner.c.width;
+        f.height = inner.c.height;
+        const g = f.getContext("2d", { willReadFrequently: true });
+        g.fillStyle = "#fff";
+        g.fillRect(0, 0, f.width, f.height);
+        g.drawImage(inner.c, 0, 0);
+        return f;
+    }
+    const png = () => flat().toDataURL("image/png");
+
+    // keep(name) stores the current picture, and diff(name) compares the current one against it.
+    const kept = {};
+    function pixels() {
+        const f = flat();
+        return f.getContext("2d").getImageData(0, 0, f.width, f.height);
+    }
+    function keep(name) {
+        kept[name] = pixels();
+    }
+    function diff(name) {
+        const a = kept[name], b = pixels();
+        if (!a || a.width !== b.width || a.height !== b.height) return "size differs";
+        let changed = 0, worst = 0;
+        for (let i = 0; i < a.data.length; i += 4) {
+            const d = Math.max(
+                Math.abs(a.data[i] - b.data[i]),
+                Math.abs(a.data[i + 1] - b.data[i + 1]),
+                Math.abs(a.data[i + 2] - b.data[i + 2]));
+            if (d) changed++;
+            if (d > worst) worst = d;
+        }
+        return `${changed} of ${a.data.length / 4} pixels differ, largest step ${worst} of 255`;
+    }
+    // How much of the picture is drawn on, to catch a blank frame.
+    function inked() {
+        const p = pixels();
+        let n = 0;
+        for (let i = 0; i < p.data.length; i += 4) if (p.data[i] < 255) n++;
+        return n;
+    }
+
+    // Opened by hand with ?code=... the page plays that dweet live.
+    addEventListener("load", async () => {
+        const code = new URLSearchParams(location.search).get("code");
+        if (!code) return;
+        await load(code);
+        const loop = () => {
+            step();
+            requestAnimationFrame(loop);
+        };
+        loop();
+    });
+</script>
