@@ -784,6 +784,9 @@ for (let displayX = canvasWidth; displayX; ) {
 Everything above describes dweet 34522 as it was posted.
 This section describes a later pass over it that first shortens the code and then spends the freed characters.
 
+The current version is `land.js`: 187 characters, packed into 137, with walls at `(X|Z)%9<3` and collision.
+It is explained under [Landing on the probed point](#landing-on-the-probed-point), and `film/` holds an explainer film of it.
+
 ### The squeeze
 
 ```js
