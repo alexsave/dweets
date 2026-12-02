@@ -1,0 +1,1 @@
+for(w=j=c.width|=t?onkeydown=e=>W(D=T+(e.which&6)*5.49)&&(X-=S(D)/9,Z+=C(D)/9):X=Z=T=6,W=D=>(X-R*S(D)|Z+R*C(D))%9>2;j;R=W(T+j/w+1)?R+.1:!x.fillRect(j--,540-1e3/R,2/R,w/R))onmousemove=e=>T=e.x/90
