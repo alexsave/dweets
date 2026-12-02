@@ -809,7 +809,7 @@ function glyphBox(ch, x, y, size, o = {}) {
 
 scene(30, [
     [.3, 5.8, "Here is the dweet as you'd paste it. Almost all of it is characters no font can draw."],
-    [6, 11.8, "Each one secretly holds two ASCII letters, and the wrapper decodes them back. (The first video explains how.)"],
+    [6, 11.8, "Each one secretly holds two ASCII letters: the first box is f and o. We'll unpack it properly in a moment."],
     [12, 17.8, "Decoded, it's 187 characters of JavaScript in one dense line."],
     [18, 24.8, "Written out the normal way, the same program is about 39 lines."],
     [25, 29.8, "We'll walk through it in six steps: the world, rays, drawing, mouse, keys, collision."],
@@ -862,6 +862,59 @@ scene(30, [
             txt(a, 500, y + 58, { size: 38, weight: 800, color: COL.text, alpha: ka });
             txt(b, 800, y + 57, { size: 28, color: COL.dim, alpha: ka, font: MONO });
         });
+    }
+});
+
+// 00b how the packing works: one glyph, decoded step by step
+scene(48, [
+    [.3, 7.8, "Dwitter counts characters, not bytes. So this one glyph, code point 2986F, costs the same 1 as a letter."],
+    [8, 15.8, "JavaScript strings are UTF-16. A code point this high doesn't fit in 16 bits, so it's stored as two halves: D866 and DC6F."],
+    [16, 23.8, "escape() writes each half out as text: %u then four hex digits. Look at the last two digits of each: 66 and 6F."],
+    [24, 31.8, "The regex /u../g deletes every u plus the two characters after it: uD8 and uDC. What's left is %66%6F."],
+    [32, 39.8, "That's how escape writes plain bytes, and unescape reads them back: %66 is f, %6F is o. Two letters out of one character."],
+    [40, 47.8, "Packing runs it backwards: pair up the 187 characters into 94 glyphs, add the 43-character wrapper, and you get 137."],
+], t => {
+    background();
+    chapter("00", "The packing", t);
+    const g0 = GLYPHS[0];
+    const hi = g0.charCodeAt(0).toString(16).toUpperCase(), lo = g0.charCodeAt(1).toString(16).toUpperCase();
+    const a = UNPACKED[0], b = UNPACKED[1];
+    const ha = a.charCodeAt(0).toString(16).toUpperCase(), hb = b.charCodeAt(0).toString(16).toUpperCase();
+    // the glyph itself, top left, with its code point
+    glyphBox(g0, 240, 250, 150, { stroke: COL.yellow, alpha: seg(t, .2, .8) });
+    txt("U+" + g0.codePointAt(0).toString(16).toUpperCase(), 240, 365, { size: 26, weight: 800, align: "center", color: COL.yellow, font: MONO, alpha: seg(t, .5, 1) });
+    txt("1 character", 240, 405, { size: 24, align: "center", color: COL.dim, alpha: seg(t, 1.5, 2) });
+    const cyan = tint(COL.cyan, .35), pink = tint(COL.pink, .35), red = tint(COL.red, .35);
+    const rows = [
+        [8.3, "UTF-16 halves", hi + "  " + lo, [[2, 4, cyan], [8, 10, pink]], "stored as two 16-bit numbers"],
+        [16.3, "escape(...)", `%u${hi}%u${lo}`, t > 24.3 && t < 40 ? [[1, 4, red], [4, 6, cyan], [7, 10, red], [10, 12, pink]] : [[4, 6, cyan], [10, 12, pink]], "each half as %u + 4 hex digits"],
+        [24.3, ".replace(/u../g,'')", `%${ha}%${hb}`, [[1, 3, cyan], [4, 6, pink]], "uD8 and uDC deleted"],
+        [32.3, "unescape(...)", a + b, [[0, 1, cyan], [1, 2, pink]], "%66 → f, %6F → o"],
+    ];
+    rows.forEach(([at, label, val, marks, note], k) => {
+        const ra = seg(t, at, at + .6);
+        const y = 220 + k * 130;
+        panel(440, y - 62, 1420, 100, { fill: COL.panel, alpha: ra });
+        code(label, 480, y, { size: 30, color: COL.yellow, alpha: ra });
+        code(val, 940, y + 4, { size: 48, alpha: ra * seg(t, at + .3, at + .9), marks });
+        txt(note, 1830, y - 2, { size: 24, align: "right", color: COL.dim, alpha: ra * seg(t, at + .8, at + 1.4) });
+    });
+    // why the bytes ride in the low half: high byte is always D8 / DC
+    const wa = seg(t, 17, 17.6) * (1 - seg(t, 39.6, 40.2));
+    if (wa > 0) {
+        panel(440, 710, 1420, 130, { fill: COL.panel2, alpha: wa });
+        code(`D800 + ${ha} = ${hi}`, 480, 763, { size: 32, color: COL.cyan, alpha: wa });
+        code(`DC00 + ${hb} = ${lo}`, 480, 811, { size: 32, color: COL.pink, alpha: wa });
+        txt("ASCII is below 80 hex, so the top byte is always D8 or DC:", 1050, 763, { size: 26, color: COL.text, alpha: wa });
+        txt("exactly the two characters each u.. takes with it.", 1050, 809, { size: 26, color: COL.text, alpha: wa });
+    }
+    // the budget
+    const ba = seg(t, 40, 40.6);
+    if (ba > 0) {
+        panel(440, 710, 1420, 130, { fill: "#203a2a", alpha: ba });
+        const n = [...(PRE + PACKED + POST)].length;
+        const sum = `${UNPACKED.length} chars → ${GLYPHS.length} glyphs  +  ${n - GLYPHS.length} wrapper  =  ${n}`;
+        code(sum, 1150 - sum.length * charW(38) / 2, 788, { size: 38, color: COL.green, alpha: ba });
     }
 });
 
